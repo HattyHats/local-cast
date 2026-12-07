@@ -1,4 +1,4 @@
-const CACHE_NAME = 'localcast-v168';
+const CACHE_NAME = 'localcast-v187';
 const ASSETS = [
     './',
     './index.html',
@@ -28,7 +28,9 @@ self.addEventListener('install', (e) => {
         caches.open(CACHE_NAME).then(async (cache) => {
             const localAssets = ASSETS.filter(a => a.startsWith('.'));
             const cdnAssets = ASSETS.filter(a => !a.startsWith('.'));
-            await cache.addAll(localAssets).catch(err => console.warn('SW local pre-cache error:', err));
+            // Bypass the HTTP cache: otherwise install can snapshot a stale index.html.
+            const localRequests = localAssets.map(url => new Request(url, { cache: 'no-store' }));
+            await cache.addAll(localRequests).catch(err => console.warn('SW local pre-cache error:', err));
             return Promise.allSettled(cdnAssets.map(url => cache.add(url)));
         })
     );
@@ -100,15 +102,28 @@ self.addEventListener('fetch', (e) => {
         return;
     }
 
+    // Navigations bypass the HTTP cache so a new build is picked up on the next
+    // load instead of being masked by a heuristically fresh index.html.
+    let networkRequest = e.request;
+    if (e.request.mode === 'navigate') {
+        try {
+            networkRequest = new Request(e.request.url, { cache: 'no-store', credentials: 'same-origin', redirect: 'follow' });
+        } catch (err) {}
+    }
+
     e.respondWith(
-        fetch(e.request).then((response) => {
+        fetch(networkRequest).then((response) => {
             if (!response || response.status !== 200 || (response.type !== 'basic' && response.type !== 'cors')) {
                 return response;
             }
-            const resClone = response.clone();
-            caches.open(CACHE_NAME).then((cache) => {
-                cache.put(e.request, resClone);
-            });
+            // Don't store page navigations: it grows a cache entry per ?room= URL
+            // and the offline fallback already uses the precached index.html.
+            if (e.request.mode !== 'navigate') {
+                const resClone = response.clone();
+                caches.open(CACHE_NAME).then((cache) => {
+                    cache.put(e.request, resClone);
+                });
+            }
             return response;
         }).catch(async () => {
             const cached = await caches.match(e.request, { ignoreSearch: true });

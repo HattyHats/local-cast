@@ -145,7 +145,9 @@ function cyberAlert(message, title = 'SECURITY NOTICE', isDanger = false) {
             setTimeout(resolve, 80);
         };
         const onKey = (e) => {
-            if (e.key === 'Enter' || e.key === 'Escape') {
+            // Enter belongs to the focused button. Handling it here would also
+            // catch the key event that opened the dialog and auto-acknowledge it.
+            if (e.key === 'Escape') {
                 e.preventDefault();
                 onConfirm();
             }
@@ -195,8 +197,10 @@ function cyberConfirm(message, title = 'SECURITY CONFIRMATION', isDanger = false
         const onConfirm = () => cleanup(true);
         const onCancel = () => cleanup(false);
         const onKey = (e) => {
-            if (e.key === 'Enter') { e.preventDefault(); cleanup(true); }
-            else if (e.key === 'Escape') { e.preventDefault(); cleanup(false); }
+            // Enter is intentionally left to the focused button. If the same Enter
+            // that opened this dialog reached this handler, it would confirm before
+            // the Cancel default could run.
+            if (e.key === 'Escape') { e.preventDefault(); cleanup(false); }
         };
 
         window.addEventListener('keydown', onKey);
@@ -231,10 +235,17 @@ function cyberPrompt(message, defaultValue = '', title = 'INPUT REQUIRED') {
         }
         playCyberChime(600, 'sine', 0.15);
 
+        let closed = false;
         const cleanup = (val) => {
+            if (closed) return;
+            closed = true;
             if (btnCyberConfirm) btnCyberConfirm.removeEventListener('click', onConfirm);
             if (btnCyberCancel) btnCyberCancel.removeEventListener('click', onCancel);
-            if (cyberDialogInput) cyberDialogInput.removeEventListener('keydown', onKey);
+            if (cyberDialogInput) {
+                cyberDialogInput.removeEventListener('keydown', onKey);
+                cyberDialogInput.value = ''; // never leave a typed secret in the DOM
+            }
+            window.removeEventListener('keydown', onWindowKey);
             cyberDialogModal.classList.add('hidden');
             setTimeout(() => resolve(val), 80);
         };
@@ -244,10 +255,14 @@ function cyberPrompt(message, defaultValue = '', title = 'INPUT REQUIRED') {
             if (e.key === 'Enter') cleanup(cyberDialogInput ? cyberDialogInput.value : '');
             if (e.key === 'Escape') cleanup(null);
         };
+        const onWindowKey = (e) => {
+            if (e.key === 'Escape') { e.preventDefault(); cleanup(null); }
+        };
 
         if (btnCyberConfirm) btnCyberConfirm.addEventListener('click', onConfirm);
         if (btnCyberCancel) btnCyberCancel.addEventListener('click', onCancel);
         if (cyberDialogInput) cyberDialogInput.addEventListener('keydown', onKey);
+        window.addEventListener('keydown', onWindowKey);
     });
 }
 
@@ -277,6 +292,7 @@ if (btnViewToggleHost) {
     btnViewToggleHost.addEventListener('click', () => {
         isListView = !isListView;
         localStorage.setItem('localcast_listview', isListView);
+        syncExplorerChromeA11y();
         renderHostExplorer();
     });
 }
@@ -298,6 +314,7 @@ if (btnViewToggleClient) {
     btnViewToggleClient.addEventListener('click', () => {
         isListView = !isListView;
         localStorage.setItem('localcast_listview', isListView);
+        syncExplorerChromeA11y();
         renderClientExplorer();
     });
 }
@@ -370,8 +387,10 @@ function showToast(message) {
     }, 3000);
 }
 
-function notifyFileAdded(filename) {
+function notifyFileAdded(filename, targetNode = null) {
     showToast(`New file: ${filename}`);
+    // Never announce a file that lives inside a Dead Drop to the room by name.
+    if (isNodeConcealed(targetNode)) return;
     if (isHost) {
         connections.forEach(c => {
             if (c.open && c.isAuthenticated) safeSend(c, { type: 'FILE_ADDED_TOAST', filename });
@@ -429,7 +448,9 @@ const whisperInput = document.getElementById('whisper-input');
 const whisperForm = document.getElementById('whisper-form');
 
 let radarBlips = [];
-let showDeadDrops = false;
+// Host-view-only toggle for Dead Drop folders. Guests never see or receive hidden
+// nodes: getTree() and isNodeAuthorizedForConnection() ignore this flag entirely.
+let hostRevealDeadDrops = false;
 let activePeers = {};
 let whisperTarget = null;
 
@@ -477,6 +498,7 @@ const btnVaultBiometric = document.getElementById('btn-vault-biometric');
 const vaultBiometricLabel = document.getElementById('vault-biometric-label');
 
 let unlockedVaults = {}; // mapping: folderId -> password
+let nuclearUnlocked = new Set(); // folderIds unlocked by a nuclear quorum (host session)
 let activeNuclearVotes = {}; // mapping: folderId -> Set of peerIds
 let nuclearVoteTimers = {}; // mapping: folderId_peerId -> timeoutId
 
@@ -1631,7 +1653,9 @@ class VirtualFileSystem {
     
     getTree(unlockedSet = new Set()) {
         function clone(node) {
-            if (node.isHidden && !showDeadDrops) return null;
+            // Dead Drops never leave the host: this tree is what gets broadcast to
+            // guests, so concealed nodes are excluded regardless of the host's toggle.
+            if (isNodeConcealed(node)) return null;
             const isUnlocked = !!(unlockedSet && unlockedSet.has(node.id));
             const isSecured = !!(node.password || node.isLocked || node.isVault || node.isNuclear || node.isNativeRoot);
             const n = { 
@@ -1644,7 +1668,6 @@ class VirtualFileSystem {
                 isNativeRoot: !!node.isNativeRoot,
                 isUnlocked: isUnlocked,
                 hasPassword: !!node.password,
-                isHidden: node.isHidden,
                 isEncrypted: !!(node.isEncrypted && !node.isNative),
                 salt: node.salt,
                 iv: node.iv,
@@ -1684,19 +1707,30 @@ let vfs = new VirtualFileSystem();
 let clientVFS = null; // Client's copy of the tree
 let clientCurrentDir = null;
 let clientUnlockedVaults = {}; // track guest vault passwords
+let clientNuclearUnlocked = new Set(); // folderIds unlocked by a nuclear quorum (guest session)
 let myPermissions = { upload: false, chat: true, delete: false, edit: false, whiteboard: false, scratchpad: false };
+
+// The single owner of the Dead Drop rule: a node is concealed if it is a Dead
+// Drop or lives inside one. Host view state never influences this.
+function isNodeConcealed(node) {
+    let cur = node;
+    while (cur) {
+        if (cur.isHidden) return true;
+        cur = cur.parent;
+    }
+    return false;
+}
 
 function isNodeAuthorizedForConnection(node, conn) {
     if (!node) return false;
     if (isHost && !conn) return true; // Host local access
     if (!conn || !conn.isAuthenticated) return false;
+    // Dead Drops stay invisible to connected peers, always.
+    if (isNodeConcealed(node)) return false;
     
     // Walk up the parent hierarchy
     let current = node;
     while (current && current.id !== 'root') {
-        if (current.isHidden && !showDeadDrops) {
-            return false;
-        }
         if (current.password || current.isLocked || current.isVault || current.isNuclear) {
             if (!conn.unlockedFolders || !conn.unlockedFolders.has(current.id)) {
                 return false;
@@ -1714,6 +1748,7 @@ function isNodeAuthorizedForConnection(node, conn) {
 
 // State
 let isHost = true;
+let isClientAuthenticated = false;
 let peer = null;
 let connections = [];
 let swarmConnections = [];
@@ -2106,6 +2141,11 @@ function cleanupVoiceProcessor() {
         try { voiceProcessedStream.getTracks().forEach(t => t.stop()); } catch(e) {}
         voiceProcessedStream = null;
     }
+    // endCommLink() can run before revokeGuestSessionAccess() stops media, so
+    // cleanup must release the local capture too instead of only nulling it.
+    if (localMediaStream) {
+        try { localMediaStream.getTracks().forEach(t => t.stop()); } catch(e) {}
+    }
     localMediaStream = null;
 
     if (voiceAudioContext) {
@@ -2406,6 +2446,75 @@ function setupCallHandlers(call) {
     });
 }
 
+function stopHostCaptureForLock() {
+    // Voice-mask previews can own a raw microphone track and AudioContext even
+    // when no call is active. Release those before closing per-guest calls.
+    if (typeof cleanupVoiceProcessor === 'function') {
+        try { cleanupVoiceProcessor(); } catch(e) {}
+    }
+    if ((typeof isScreenSharing !== 'undefined' && isScreenSharing) ||
+        (typeof localScreenStream !== 'undefined' && localScreenStream)) {
+        if (typeof stopScreenSharing === 'function') {
+            try { stopScreenSharing(); } catch(e) {}
+        }
+        // Fallback for a failed stopScreenSharing call: never leave a capture
+        // track live behind a locked session.
+        if (typeof localScreenStream !== 'undefined' && localScreenStream) {
+            try { localScreenStream.getTracks().forEach(t => t.stop()); } catch(e) {}
+            localScreenStream = null;
+        }
+        if (typeof isScreenSharing !== 'undefined') isScreenSharing = false;
+    }
+    if (typeof localMediaStream !== 'undefined' && localMediaStream) {
+        try { localMediaStream.getTracks().forEach(t => t.stop()); } catch(e) {}
+        localMediaStream = null;
+    }
+    if (typeof inIntercom !== 'undefined') inIntercom = false;
+    if (typeof btnIntercom !== 'undefined' && btnIntercom) {
+        btnIntercom.style.color = '';
+        btnIntercom.style.borderColor = '';
+    }
+    if (typeof localAudioStream !== 'undefined' && localAudioStream) {
+        try { localAudioStream.getTracks().forEach(t => t.stop()); } catch(e) {}
+        localAudioStream = null;
+    }
+    if (typeof activeCalls !== 'undefined' && activeCalls) {
+        Object.keys(activeCalls).forEach(id => {
+            if (typeof cleanupAudio === 'function') { try { cleanupAudio(id); } catch(e) {} }
+            else {
+                try { activeCalls[id].close(); } catch(e) {}
+                delete activeCalls[id];
+            }
+        });
+    }
+    if (typeof intercomUsers !== 'undefined' && intercomUsers && typeof intercomUsers.clear === 'function') {
+        intercomUsers.clear();
+    }
+}
+
+function revokeHostMediaForConnection(peerId) {
+    if (!peerId) return;
+    if (typeof activeScreenCalls !== 'undefined' && activeScreenCalls && activeScreenCalls[peerId]) {
+        try { activeScreenCalls[peerId].close(); } catch(e) {}
+        delete activeScreenCalls[peerId];
+    }
+    if (typeof currentCall !== 'undefined' && currentCall && currentCall.peer === peerId) {
+        try { currentCall.close(); } catch(e) {}
+        currentCall = null;
+        try { endCommLink(); } catch(e) {}
+    }
+    if (typeof intercomUsers !== 'undefined' && intercomUsers) {
+        intercomUsers.delete(peerId);
+    }
+    if (typeof cleanupAudio === 'function') {
+        try { cleanupAudio(peerId); } catch(e) {}
+    }
+    if (typeof currentScreenSharerId !== 'undefined' && currentScreenSharerId === peerId) {
+        currentScreenSharerId = null;
+        if (typeof closeScreenShareViewer === 'function') { try { closeScreenShareViewer(); } catch(e) {} }
+    }
+}
+
 function endCommLink() {
     if (currentCall) {
         try { currentCall.close(); } catch(e) {}
@@ -2437,6 +2546,13 @@ async function handleIncomingCall(call) {
     if (typeof isHost !== 'undefined' && isHost) {
         const isAuthPeer = Array.isArray(connections) && connections.some(c => c.peer === call.peer && c.isAuthenticated);
         if (!isAuthPeer) {
+            try { call.close(); } catch (e) {}
+            return;
+        }
+    } else {
+        const isHostCaller = !!(hostConnection && hostConnection.open && call.peer === hostConnection.peer && isClientAuthenticated);
+        const isAuthGuestCaller = isClientAuthenticated && isSwarmPeerAuthorized(call.peer);
+        if (!isHostCaller && !isAuthGuestCaller) {
             try { call.close(); } catch (e) {}
             return;
         }
@@ -2816,12 +2932,21 @@ async function initHost() {
                     try { await localforage.setItem("host_password", hostPassword); } catch(e) {}
                     if (iconUnlocked) iconUnlocked.classList.add('hidden');
                     if (iconLocked) iconLocked.classList.remove('hidden');
-                    showToast("Session locked");
+                    const hasActiveGuests = connections.some(conn => conn.isAuthenticated);
+                    // A lock must release the host's own capture as well as the
+                    // per-guest calls, or a later authenticated guest can be
+                    // auto-called with the still-live screen stream.
+                    stopHostCaptureForLock();
                     connections.forEach(conn => {
-                        if (!conn.isAuthenticated) {
-                            conn.send({ type: 'AUTH_REQUIRED' });
-                        }
+                        // Locking is retroactive: a guest already in the room loses
+                        // its tree and must re-authenticate like a new guest.
+                        revokeHostMediaForConnection(conn.peer);
+                        conn.isAuthenticated = false;
+                        conn.unlockedFolders = new Set();
+                        try { conn.send({ type: 'AUTH_REQUIRED' }); } catch (e) {}
                     });
+                    broadcastPeers();
+                    showToast(hasActiveGuests ? "Session locked; connected guests must re-authenticate" : "Session locked");
                 }
             } else {
                 if (await cyberConfirm("Remove password protection from this session?", "SECURITY PROTOCOL")) {
@@ -2856,9 +2981,7 @@ async function initHost() {
             connections.forEach(c => { try { c.close(); } catch(e) {} });
         } catch(e) {}
         connections = [];
-        if (typeof activePeers !== 'undefined' && activePeers && typeof activePeers.clear === 'function') {
-            activePeers.clear();
-        }
+        activePeers = {};
         if (typeof intercomUsers !== 'undefined' && intercomUsers && typeof intercomUsers.clear === 'function') {
             intercomUsers.clear();
         }
@@ -3138,24 +3261,12 @@ async function initHost() {
             }
             if (data.type === 'REQUEST_MAGIC_FILE') {
                 const node = vfs.findNode(data.fileId);
-                if (node && node.type === 'file') {
-                    // Check if file or any ancestor folder is locked, vault, or native
-                    let isProtected = !!(node.isLocked || node.password || node.isNative);
-                    let cur = node.parent;
-                    while (cur && cur.id !== 'root') {
-                        if (cur.password || cur.isVault || cur.isNuclear || cur.isNative || cur.isNativeRoot || (cur.isHidden && !showDeadDrops)) {
-                            isProtected = true;
-                            break;
-                        }
-                        cur = cur.parent;
-                    }
-                    if (isProtected) {
-                        conn.send({ type: 'MAGIC_FILE_ERROR', message: 'File is locked or requires host authentication.' });
-                    } else {
-                        sendFileInChunks(conn, node.id, node.fileObj, node.name, node.mime, 'CLIENT_UPLOAD_CHUNK', { isEncrypted: node.isEncrypted, salt: node.salt, iv: node.iv }).then(() => {
-                            consumeBurnNodeOnHost(node.id);
-                        });
-                    }
+                // Reuse the single authorisation walk: authenticated peer, and no
+                // lock, vault, native root or Dead Drop anywhere on the parent chain.
+                if (node && node.type === 'file' && isNodeAuthorizedForConnection(node, conn)) {
+                    sendFileInChunks(conn, node.id, node.fileObj, node.name, node.mime, 'CLIENT_UPLOAD_CHUNK', { isEncrypted: node.isEncrypted, salt: node.salt, iv: node.iv }).then(() => {
+                        consumeBurnNodeOnHost(node.id);
+                    });
                 } else {
                     conn.send({ type: 'MAGIC_FILE_ERROR', message: 'File not found or access denied.' });
                 }
@@ -3596,7 +3707,7 @@ async function initHost() {
                     return;
                 }
                 const node = vfs.findNode(data.folderId);
-                if (node && node.type === 'folder' && !node.isNuclear) {
+                if (node && node.type === 'folder' && !node.isNuclear && !isNodeConcealed(node)) {
                     const expectedPass = node.password || unlockedVaults[node.id];
                     const givenPass = (data.password !== undefined && data.password !== null) ? String(data.password) : '';
                     const validPass = (expectedPass !== undefined && expectedPass !== null) ? String(expectedPass) : '';
@@ -3619,6 +3730,9 @@ async function initHost() {
                     } else {
                         conn.send({ type: 'FOLDER_AUTH_FAIL', folderId: data.folderId });
                     }
+                } else if (node && isNodeConcealed(node)) {
+                    // Generic refusal: a Dead Drop is indistinguishable from a locked folder.
+                    conn.send({ type: 'FOLDER_AUTH_FAIL', folderId: data.folderId });
                 }
             } else if (data.type === 'REQUEST_FILE' && conn.isAuthenticated) {
                 const node = vfs.findNode(data.id);
@@ -3775,7 +3889,7 @@ async function initHost() {
                             renderHostExplorer();
                             broadcastTree();
                             conn.send({ type: 'UPLOAD_COMPLETE' });
-                            notifyFileAdded(transfer.name);
+                            notifyFileAdded(transfer.name, current);
                         })();
                     }
                 }
@@ -3975,6 +4089,7 @@ async function initHost() {
 
 
 function resetNuclearVaultState(folderId) {
+    if (typeof nuclearUnlocked !== 'undefined') nuclearUnlocked.delete(folderId);
     if (typeof activeNuclearVotes !== 'undefined' && activeNuclearVotes[folderId]) {
         delete activeNuclearVotes[folderId];
     }
@@ -4004,7 +4119,7 @@ function broadcastNuclearUpdate(folderId, current, required) {
 
 function handleNuclearVote(folderId, peerId, pin) {
     const node = vfs.findNode(folderId);
-    if (!node || !node.isNuclear) return false;
+    if (!node || !node.isNuclear || isNodeConcealed(node)) return false;
     if (peerId !== 'host') {
         const c = connections.find(conn => conn.peer === peerId);
         if (c) {
@@ -4049,10 +4164,11 @@ function handleNuclearVote(folderId, peerId, pin) {
     
     // Check if unlocked
     if (currentVotes >= requiredVotes) {
-        // Unlock it globally for this session
-        unlockedVaults[folderId] = pin;
+        // Unlock it globally for this session. The marker lives in its own Set so a
+        // Secure Vault's password in unlockedVaults is never shadowed.
         node.isLocked = false;
         resetNuclearVaultState(folderId);
+        nuclearUnlocked.add(folderId);
         connections.forEach(c => {
             if (c.open && c.isAuthenticated) {
                 c.unlockedFolders = c.unlockedFolders || new Set();
@@ -4060,9 +4176,9 @@ function handleNuclearVote(folderId, peerId, pin) {
             }
         });
         
-        // Notify success
-        const successMsg = { type: 'NUCLEAR_UNLOCK_SUCCESS', folderId, pin };
-        if (typeof handleNuclearUnlockSuccess === 'function') handleNuclearUnlockSuccess(folderId, pin);
+        // Notify success. Quorum grants access; it does not distribute the secret.
+        const successMsg = { type: 'NUCLEAR_UNLOCK_SUCCESS', folderId };
+        if (typeof handleNuclearUnlockSuccess === 'function') handleNuclearUnlockSuccess(folderId);
         connections.forEach(c => {
             if (c.open && c.isAuthenticated) c.send(successMsg);
         });
@@ -4132,7 +4248,7 @@ async function generateZipBlob(targetConn = null) {
             if (targetConn && !isNodeAuthorizedForConnection(child, targetConn)) {
                 continue; // Skip unauthorized files or locked folders for guest download
             }
-            if (!targetConn && child.isHidden && !showDeadDrops) {
+            if (!targetConn && child.isHidden && !hostRevealDeadDrops) {
                 continue;
             }
             if (child.type === 'folder') {
@@ -4278,6 +4394,7 @@ function setupHostActions() {
         } else if (secType === 'nuclear') {
             const votes = Math.max(1, parseInt(createFolderNuclearVotesInput?.value, 10) || 1);
             const pin = createFolderNuclearPinInput?.value?.trim();
+            if (createFolderNuclearPinInput) createFolderNuclearPinInput.value = '';
             if (!pin) {
                 return await cyberAlert("Launch Code (PIN) is required for Nuclear Vault!", "NUCLEAR SECURITY", true);
             }
@@ -4619,30 +4736,24 @@ function moveNode(nodeId, targetFolderId, autoRender = true) {
 }
 
 
-    // Konami code for dead drops
-    [hostSearch, document.getElementById('client-search')].forEach(input => {
-        if (!input) return;
-        input.addEventListener('keydown', (e) => {
-            if (e.key === 'Enter') {
-                if (input.value.trim().toLowerCase() === '/deaddrop') {
-                    showDeadDrops = !showDeadDrops;
-                    input.value = '';
-                    hostSearchQuery = '';
-                    clientSearchQuery = '';
-                    if (isHost) {
-                        renderHostExplorer();
-                        broadcastTree();
-                    } else {
-                        renderClientExplorer();
-                    }
-                    
-                    // Glitch effect
-                    document.body.style.animation = 'glitch-anim 0.2s';
-                    setTimeout(() => document.body.style.animation = '', 200);
-                }
-            }
+    // Konami code for dead drops — host terminal only.
+    // No tree broadcast: revealing on the host must not change any guest's view.
+    if (hostSearch) {
+        hostSearch.addEventListener('keydown', (e) => {
+            if (e.key !== 'Enter') return;
+            if (hostSearch.value.trim().toLowerCase() !== '/deaddrop') return;
+            if (typeof isHost !== 'undefined' && !isHost) return;
+            hostRevealDeadDrops = !hostRevealDeadDrops;
+            hostSearch.value = '';
+            hostSearchQuery = '';
+            renderHostExplorer();
+            showToast(hostRevealDeadDrops ? "Dead Drops revealed (host only)" : "Dead Drops concealed");
+
+            // Glitch effect
+            document.body.style.animation = 'glitch-anim 0.2s';
+            setTimeout(() => document.body.style.animation = '', 200);
         });
-    });
+    }
 
 function configureContextMenuForTarget(node, isHost) {
     if (!node) return;
@@ -4755,16 +4866,28 @@ function configureContextMenuForTarget(node, isHost) {
     }
 }
 
+function navigateHostExplorer(node, { returnFocusId = null } = {}) {
+    if (!node) return;
+    vfs.currentDir = node;
+    lastSelectedHostIndex = -1;
+    if (hostExplorerGrid) {
+        if (returnFocusId) hostExplorerGrid.dataset.focusId = returnFocusId;
+        hostExplorerGrid.dataset.focusPending = '1';
+    }
+    renderHostExplorer();
+}
+
 function renderHostExplorer() {
+    const hadGridFocus = !!hostExplorerGrid && hostExplorerGrid.contains(document.activeElement);
+    const shouldRestoreFocus = hadGridFocus || (!!hostExplorerGrid && hostExplorerGrid.dataset.focusPending === '1');
+    if (hostExplorerGrid) delete hostExplorerGrid.dataset.focusPending;
     if (hostExplorerGrid) hostExplorerGrid.classList.toggle('list-view', isListView);
-    renderBreadcrumbs(vfs.currentDir, hostBreadcrumbs, (node) => {
-        vfs.currentDir = node;
-        lastSelectedHostIndex = -1;
-        renderHostExplorer();
+    renderBreadcrumbs(vfs.currentDir, hostBreadcrumbs, (node, focusId) => {
+        navigateHostExplorer(node, { returnFocusId: focusId });
     });
     
     hostExplorerGrid.innerHTML = '';
-    let itemsToRender = (vfs.currentDir.children || []).filter(c => !c.isHidden || showDeadDrops);
+    let itemsToRender = (vfs.currentDir.children || []).filter(c => !c.isHidden || hostRevealDeadDrops);
     if (hostSearchQuery) {
         itemsToRender = [];
         searchVFS(vfs.root, hostSearchQuery, itemsToRender);
@@ -4773,6 +4896,10 @@ function renderHostExplorer() {
     if (itemsToRender.length === 0) {
         if (hostSearchQuery) {
             hostExplorerGrid.innerHTML = `<p style="color: var(--text-muted); padding: 1rem;">No matching files found</p>`;
+            if (shouldRestoreFocus) {
+                const search = document.getElementById('host-search');
+                if (search) search.focus();
+            }
             return;
         }
         hostExplorerGrid.innerHTML = `
@@ -4804,6 +4931,7 @@ function renderHostExplorer() {
             const inp = document.getElementById('lcroom-import-input');
             if (inp) inp.click();
         });
+        if (shouldRestoreFocus) focusExplorerFallback(hostExplorerGrid, hostBreadcrumbs);
         return;
     }
 
@@ -4820,7 +4948,7 @@ function renderHostExplorer() {
         const safeName = escapeHtml(child.name);
         const safeThumb = sanitizeThumbnailUrl(child.thumbnail);
         const isFolderSecured = child.type === 'folder' && !!(child.isLocked || child.password || child.isVault || child.isNuclear);
-        const isFolderUnlocked = isFolderSecured && !!unlockedVaults[child.id];
+        const isFolderUnlocked = isFolderSecured && (!!unlockedVaults[child.id] || nuclearUnlocked.has(child.id));
         let hostLockBadge = '';
         if (isFolderSecured) {
             hostLockBadge = isFolderUnlocked
@@ -4965,7 +5093,7 @@ function renderHostExplorer() {
             });
             
             item.addEventListener('dblclick', () => {
-                if (child.isNuclear && !unlockedVaults[child.id]) {
+                if (child.isNuclear && !unlockedVaults[child.id] && !nuclearUnlocked.has(child.id)) {
                     openNuclearModal(child);
                 } else if ((child.isVault || child.isLocked) && child.password && !unlockedVaults[child.id]) {
                     vaultPasswordModal.classList.remove('hidden');
@@ -4985,8 +5113,7 @@ function renderHostExplorer() {
                         vaultPasswordModal.classList.add('hidden');
                         
                         unlockedVaults[child.id] = pass;
-                        vfs.currentDir = child;
-                        renderHostExplorer();
+                        navigateHostExplorer(child);
                         broadcastTree();
                     };
                     window._activeHostVaultUnlock = handleUnlock;
@@ -4997,8 +5124,7 @@ function renderHostExplorer() {
                         vaultPasswordModal.classList.add('hidden');
                     }, { once: true });
                 } else {
-                    vfs.currentDir = child;
-                    renderHostExplorer();
+                    navigateHostExplorer(child);
                 }
             });
         } else {
@@ -5009,30 +5135,23 @@ function renderHostExplorer() {
         
         item.addEventListener('contextmenu', (e) => {
             e.preventDefault();
-            contextTargetId = child.id;
-            
-            // If right-clicked item is not part of multi-selection, clear previous multi-selection
-            if (!selectedNodes.has(child.id)) {
-                selectedNodes.clear();
-                document.querySelectorAll('#host-file-grid .file-item.selected').forEach(el => el.classList.remove('selected'));
-                updateBatchBar();
-            }
-
-            const isTargetSelected = selectedNodes.has(child.id) && selectedNodes.size > 1;
-            const delLabel = document.getElementById('ctx-delete-label');
-            if (delLabel) {
-                delLabel.textContent = isTargetSelected ? `Delete (${selectedNodes.size} items)` : 'Delete';
-            }
-            contextMenu.style.left = `${e.clientX}px`;
-            contextMenu.style.top = `${e.clientY}px`;
-            
-            configureContextMenuForTarget(child, true);
-            
-            contextMenu.classList.remove('hidden');
+            openItemMenu(child, true, { x: e.clientX, y: e.clientY, returnFocusEl: item });
         });
         
-        hostExplorerGrid.appendChild(item);
+        const wrap = document.createElement('div');
+        wrap.className = 'file-item-wrap';
+        wrap.appendChild(item);
+        enhanceExplorerItem(item, child, {
+            grid: hostExplorerGrid,
+            isHostSide: true,
+            wrap,
+            activate: () => item.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }))
+        });
+
+        hostExplorerGrid.appendChild(wrap);
     });
+
+    restoreExplorerTabStop(hostExplorerGrid, shouldRestoreFocus, hostBreadcrumbs);
 }
 
 function renderBreadcrumbs(currentDir, container, onClick) {
@@ -5051,7 +5170,7 @@ function renderBreadcrumbs(currentDir, container, onClick) {
         `;
         upBtn.addEventListener('click', (e) => {
             e.stopPropagation();
-            onClick(currentDir.parent);
+            onClick(currentDir.parent, currentDir.id);
         });
         container.appendChild(upBtn);
     }
@@ -5064,10 +5183,18 @@ function renderBreadcrumbs(currentDir, container, onClick) {
     }
     
     path.forEach((node, idx) => {
-        const crumb = document.createElement('span');
-        crumb.className = 'crumb';
+        const isCurrentCrumb = idx === path.length - 1;
+        const crumb = document.createElement(isCurrentCrumb ? 'span' : 'button');
+        crumb.className = 'crumb' + (isCurrentCrumb ? ' crumb-current' : '');
+        crumb.dataset.id = node.id;
         crumb.textContent = (idx === 0 ? '/ ' : ' / ') + node.name;
-        crumb.addEventListener('click', () => onClick(node));
+        if (isCurrentCrumb) {
+            crumb.tabIndex = -1;
+            crumb.setAttribute('aria-current', 'location');
+        } else {
+            crumb.type = 'button';
+            crumb.addEventListener('click', () => onClick(node));
+        }
         
         crumb.addEventListener('dragover', (e) => {
             e.preventDefault();
@@ -5133,34 +5260,67 @@ function renderBreadcrumbs(currentDir, container, onClick) {
 
 const pendingSwarmPeers = new Set();
 
+// Direct guest-to-guest swarm is only for peers the host has listed as
+// authenticated in PEER_LIST. An unauthenticated peer that learned a guest ID
+// can open a WebRTC connection, but it never enters activePeers and therefore
+// cannot register, receive bitfields, or request chunks.
+function isSwarmPeerAuthorized(peerId) {
+    return !!(peerId && typeof activePeers !== 'undefined' && activePeers[peerId]);
+}
+
+function activateSwarmPeerConnection(conn) {
+    if (!conn || !conn.open) return false;
+    if (conn._swarmAuthorized) return true;
+    if (!isSwarmPeerAuthorized(conn.peer)) return false;
+    conn._swarmAuthorized = true;
+    if (!swarmConnections.find(c => c.peer === conn.peer)) {
+        swarmConnections.push(conn);
+        printCli('⚡ Swarm peer connected: ' + conn.peer, 'var(--neon-green)');
+        sendEcdhHandshake(conn);
+        // Immediately broadcast local bitfields in batched SWARM_HAVES messages
+        if (typeof localFileBitfields !== 'undefined') {
+            localFileBitfields.forEach((bitfield, fileId) => {
+                const indices = Array.from(bitfield);
+                if (indices.length > 0 && isGuestSwarmFileSafeForDirectPeers(fileId)) {
+                    try {
+                        conn.send({
+                            type: 'SWARM_HAVES',
+                            fileId,
+                            chunkIndices: indices,
+                            fromPeer: (typeof peer !== 'undefined' && peer) ? peer.id : null
+                        });
+                    } catch(e) {}
+                }
+            });
+        }
+        if (window.triggerCyberspaceBeam && peer) {
+            window.triggerCyberspaceBeam(peer.id, conn.peer, '#00f0ff');
+        }
+    }
+    return true;
+}
+
 function setupSwarmPeerConnection(conn) {
     if (!conn) return;
+    let authPoll = null;
+    const stopAuthPoll = () => {
+        if (authPoll) clearInterval(authPoll);
+        authPoll = null;
+    };
     const handleOpen = () => {
         pendingSwarmPeers.delete(conn.peer);
-        if (!swarmConnections.find(c => c.peer === conn.peer)) {
-            swarmConnections.push(conn);
-            printCli('⚡ Swarm peer connected: ' + conn.peer, 'var(--neon-green)');
-            sendEcdhHandshake(conn);
-            // Immediately broadcast local bitfields in batched SWARM_HAVES messages
-            if (typeof localFileBitfields !== 'undefined') {
-                localFileBitfields.forEach((bitfield, fileId) => {
-                    const indices = Array.from(bitfield);
-                    if (indices.length > 0) {
-                        try {
-                            conn.send({
-                                type: 'SWARM_HAVES',
-                                fileId,
-                                chunkIndices: indices,
-                                fromPeer: (typeof peer !== 'undefined' && peer) ? peer.id : null
-                            });
-                        } catch(e) {}
-                    }
-                });
+        if (activateSwarmPeerConnection(conn)) return;
+        // PEER_LIST and NETWORK_MAP race on join. Give the host's authenticated
+        // peer list a short window, then drop a connection that never appears.
+        stopAuthPoll();
+        let tries = 0;
+        authPoll = setInterval(() => {
+            if (activateSwarmPeerConnection(conn)) { stopAuthPoll(); return; }
+            if (!conn.open || ++tries >= 20) {
+                stopAuthPoll();
+                try { conn.close(); } catch(e) {}
             }
-            if (window.triggerCyberspaceBeam && peer) {
-                window.triggerCyberspaceBeam(peer.id, conn.peer, '#00f0ff');
-            }
-        }
+        }, 250);
     };
     if (conn.open) handleOpen();
     else conn.on('open', handleOpen);
@@ -5174,30 +5334,144 @@ function setupSwarmPeerConnection(conn) {
                     sendEcdhHandshake(conn);
                 }
             });
-        } else if (data.type === 'SWARM_REQUEST_CHUNK') {
+            return;
+        }
+        if (!conn._swarmAuthorized || !isSwarmPeerAuthorized(conn.peer)) return;
+        if (data.type === 'SWARM_REQUEST_CHUNK') {
             handleGuestSwarmChunkRequest(conn, data.fileId, data.chunkIndex);
         } else if (data.type === 'SWARM_CHUNK_DATA') {
-            handleIncomingSwarmChunk(data.fileId, data.chunkIndex, data.chunk, data.fromPeer || conn.peer);
+            handleIncomingSwarmChunk(data.fileId, data.chunkIndex, data.chunk, conn.peer);
         } else if (data.type === 'SWARM_HAVE') {
-            registerSwarmHave(data.fromPeer || conn.peer, data.fileId, data.chunkIndex);
+            registerSwarmHave(conn.peer, data.fileId, data.chunkIndex);
         } else if (data.type === 'SWARM_HAVES') {
             if (Array.isArray(data.chunkIndices)) {
-                registerSwarmHaves(data.fromPeer || conn.peer, data.fileId, data.chunkIndices);
+                registerSwarmHaves(conn.peer, data.fileId, data.chunkIndices);
             }
         } else if (['ARCADE_INVITE', 'ARCADE_ACCEPT', 'ARCADE_DECLINE', 'ARCADE_MOVE', 'ARCADE_RESET'].includes(data.type)) {
+            data.fromId = conn.peer;
             handleArcadeNetwork(data);
         }
     });
 
     conn.on('close', () => {
+        stopAuthPoll();
         pendingSwarmPeers.delete(conn.peer);
         swarmConnections = swarmConnections.filter(c => c.peer !== conn.peer);
     });
     conn.on('error', (err) => {
         console.warn('Swarm peer error:', conn.peer, err);
+        stopAuthPoll();
         pendingSwarmPeers.delete(conn.peer);
         swarmConnections = swarmConnections.filter(c => c.peer !== conn.peer);
     });
+}
+
+function closeGuestSessionModalsForLock() {
+    if (typeof closeContextMenu === 'function') { try { closeContextMenu(false); } catch(e) {} }
+    if (typeof closeScratchpadModal === 'function') { try { closeScratchpadModal(); } catch(e) {} }
+    else if (typeof scratchpadModal !== 'undefined' && scratchpadModal) scratchpadModal.classList.add('hidden');
+    if (typeof closeBurnProtocolModal === 'function') { try { closeBurnProtocolModal(); } catch(e) {} }
+    if (typeof setWatchPartyUIActive === 'function') { try { setWatchPartyUIActive(false); } catch(e) {} }
+    if (typeof watchPartyFileId !== 'undefined') watchPartyFileId = null;
+
+    if (typeof mediaContainer !== 'undefined' && mediaContainer) {
+        const activeMediaEl = mediaContainer.querySelector('video, audio, img, iframe');
+        if (activeMediaEl && activeMediaEl.src && activeMediaEl.src.startsWith('blob:')) {
+            try { URL.revokeObjectURL(activeMediaEl.src); } catch(e) {}
+        }
+        mediaContainer.innerHTML = '';
+    }
+    if (typeof btnDownloadMedia !== 'undefined' && btnDownloadMedia && btnDownloadMedia.href && btnDownloadMedia.href.startsWith('blob:')) {
+        try { URL.revokeObjectURL(btnDownloadMedia.href); } catch(e) {}
+        btnDownloadMedia.removeAttribute('href');
+    }
+    if (typeof currentEditorFileId !== 'undefined') currentEditorFileId = null;
+    if (typeof editorTextarea !== 'undefined' && editorTextarea) editorTextarea.value = '';
+    if (typeof activePreviewFileId !== 'undefined') activePreviewFileId = null;
+    if (typeof activeAuthFolderId !== 'undefined') activeAuthFolderId = null;
+
+    const modalsToHide = [
+        'media-modal', 'editor-modal', 'preview-modal', 'whiteboard-modal',
+        'cyberboard-modal', 'cb-card-modal', 'folder-password-modal',
+        'vault-password-modal', 'nuclear-vote-modal', 'guest-otp-entry-modal',
+        'whisper-modal', 'radar-modal', 'radar-guest-modal', 'arcade-lobby-modal',
+        'arcade-modal', 'call-setup-modal', 'incoming-call-modal', 'batch-move-modal',
+        'burn-protocol-modal', 'chat-sidebar'
+    ];
+    modalsToHide.forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.classList.add('hidden');
+    });
+}
+
+function revokeGuestSessionAccess() {
+    isClientAuthenticated = false;
+    activePeers = {};
+    pendingSwarmPeers.clear();
+    swarmConnections.forEach(c => {
+        c._swarmAuthorized = false;
+        try { c.close(); } catch(e) {}
+    });
+    swarmConnections = [];
+    try { swarmBitfields.clear(); } catch(e) {}
+    if (typeof incomingTransfers !== 'undefined' && incomingTransfers) {
+        Object.keys(incomingTransfers).forEach(tid => {
+            if (typeof failTransfer === 'function') { try { failTransfer(tid, 'SESSION LOCKED'); } catch(e) {} }
+            delete incomingTransfers[tid];
+        });
+    }
+
+    try {
+        activeSwarmDownloads.forEach((dl, fid) => {
+            try { dl.abort(); } catch(e) {}
+            if (typeof failTransfer === 'function') { try { failTransfer(fid, 'SESSION LOCKED'); } catch(e) {} }
+        });
+        activeSwarmDownloads.clear();
+    } catch(e) {}
+    if (typeof activeMediaStreamDownloader !== 'undefined' && activeMediaStreamDownloader) {
+        try { activeMediaStreamDownloader.abort(); } catch(e) {}
+        activeMediaStreamDownloader = null;
+    }
+    if (typeof activeScreenCalls !== 'undefined' && activeScreenCalls) {
+        Object.keys(activeScreenCalls).forEach(k => {
+            try { activeScreenCalls[k].close(); } catch(e) {}
+            delete activeScreenCalls[k];
+        });
+    }
+    if (typeof currentScreenSharerId !== 'undefined') currentScreenSharerId = null;
+    if (typeof closeScreenShareViewer === 'function') { try { closeScreenShareViewer(); } catch(e) {} }
+    if (typeof currentCall !== 'undefined' && currentCall) {
+        try { currentCall.close(); } catch(e) {}
+        currentCall = null;
+    }
+    if (typeof endCommLink === 'function') { try { endCommLink(); } catch(e) {} }
+    if (typeof localScreenStream !== 'undefined' && localScreenStream) {
+        try { localScreenStream.getTracks().forEach(t => t.stop()); } catch(e) {}
+        localScreenStream = null;
+    }
+    if (typeof isScreenSharing !== 'undefined') isScreenSharing = false;
+    if (typeof localMediaStream !== 'undefined' && localMediaStream) {
+        try { localMediaStream.getTracks().forEach(t => t.stop()); } catch(e) {}
+        localMediaStream = null;
+    }
+    if (typeof inIntercom !== 'undefined') inIntercom = false;
+    if (typeof btnIntercom !== 'undefined' && btnIntercom) {
+        btnIntercom.style.color = '';
+        btnIntercom.style.borderColor = '';
+    }
+    if (typeof localAudioStream !== 'undefined' && localAudioStream) {
+        try { localAudioStream.getTracks().forEach(t => t.stop()); } catch(e) {}
+        localAudioStream = null;
+    }
+    if (typeof activeCalls !== 'undefined' && activeCalls) {
+        Object.keys(activeCalls).forEach(id => {
+            if (typeof cleanupAudio === 'function') { try { cleanupAudio(id); } catch(e) {} }
+            else {
+                try { activeCalls[id].close(); } catch(e) {}
+                delete activeCalls[id];
+            }
+        });
+    }
 }
 
 // --- CLIENT LOGIC ---
@@ -5377,16 +5651,35 @@ async function initClient() {
             } else if (['ARCADE_INVITE', 'ARCADE_ACCEPT', 'ARCADE_DECLINE', 'ARCADE_MOVE', 'ARCADE_RESET'].includes(data.type)) {
                 handleArcadeNetwork(data);
             } else if (data.type === 'AUTH_REQUIRED') {
+                // Close any open tool/file modals first so sensitive synced state is
+                // hidden and cannot visually cover the session password prompt.
+                closeGuestSessionModalsForLock();
+                revokeGuestSessionAccess();
                 passwordModal.classList.remove('hidden');
                 passwordError.classList.add('hidden');
                 updateStatus('PASSWORD REQUIRED', 'offline');
+                // Do not leave a previously authorized tree visible after the host
+                // locks the session. Clear local navigation and cached unlocks.
+                clientVFS = null;
+                clientCurrentDir = null;
+                clientUnlockedVaults = {};
+                clientNuclearUnlocked = new Set();
+                clientSelectedNodes.clear();
+                if (clientExplorerGrid) {
+                    clientExplorerGrid.innerHTML = '<p style="color: var(--text-muted); padding: 1rem;">Session locked. Enter the password to continue.</p>';
+                }
+                if (clientBreadcrumbs) clientBreadcrumbs.innerHTML = '';
+                if (btnUploadFilesClient) btnUploadFilesClient.classList.add('hidden');
+                if (btnUploadFolderClient) btnUploadFolderClient.classList.add('hidden');
                 setTimeout(() => { if (clientPasswordInput) clientPasswordInput.focus(); }, 150);
             } else if (data.type === 'AUTH_SUCCESS') {
+                isClientAuthenticated = true;
                 passwordModal.classList.add('hidden');
                 passwordError.classList.add('hidden');
                 updateStatus('CONNECTED TO HOST', 'online');
                 showToast("Access granted! Session unlocked.");
             } else if (data.type === 'AUTH_FAIL') {
+                isClientAuthenticated = false;
                 passwordError.classList.remove('hidden');
                 showToast("Incorrect session password. Access denied.");
                 if (clientPasswordInput) {
@@ -5395,6 +5688,7 @@ async function initClient() {
                 }
             } else if (data.type === 'TREE') {
                 if (!data.tree) return;
+                isClientAuthenticated = true;
                 if (!hostConnection._profileSent) {
                     hostConnection._profileSent = true;
                     hostConnection.send({ type: 'PROFILE_UPDATE', name: guestAlias, color: guestColor, avatar: guestAvatar });
@@ -5406,6 +5700,7 @@ async function initClient() {
                     node.parent = parent;
                     if (!node.isUnlocked && typeof clientUnlockedVaults !== 'undefined') {
                         delete clientUnlockedVaults[node.id];
+                        if (typeof clientNuclearUnlocked !== 'undefined') clientNuclearUnlocked.delete(node.id);
                     }
                     if (node.children) node.children.forEach(c => linkParents(c, node));
                 }
@@ -5427,6 +5722,7 @@ async function initClient() {
                     const target = findInTree(autoEnterFolderId, clientVFS);
                     if (target) {
                         clientCurrentDir = target;
+                        if (clientExplorerGrid) clientExplorerGrid.dataset.focusPending = '1';
                     }
                     autoEnterFolderId = null;
                 } else if (clientCurrentDir) {
@@ -5666,12 +5962,13 @@ async function initClient() {
                 }
             } else if (data.type === 'NUCLEAR_UNLOCK_SUCCESS') {
                 if (typeof handleNuclearUnlockSuccess === 'function') {
-                    handleNuclearUnlockSuccess(data.folderId, data.pin);
+                    handleNuclearUnlockSuccess(data.folderId);
                 }
             } else if (data.type === 'NUCLEAR_VAULT_RESET') {
                 if (typeof clientUnlockedVaults !== 'undefined' && clientUnlockedVaults) {
                     delete clientUnlockedVaults[data.folderId];
                 }
+                if (typeof clientNuclearUnlocked !== 'undefined') clientNuclearUnlocked.delete(data.folderId);
                 if (typeof activeNuclearFolderId !== 'undefined' && activeNuclearFolderId === data.folderId) {
                     const m = document.getElementById('nuclear-vote-modal');
                     if (m) m.classList.add('hidden');
@@ -5915,6 +6212,28 @@ async function initClient() {
                 activePeers = {};
                 data.peers.forEach(p => activePeers[p.id] = p);
                 if (data.host) window.hostPeerInfo = data.host;
+                // A peer removed by the host must not keep an already-open direct
+                // swarm channel. Close it now; per-request checks also revalidate.
+                const authorizedIds = new Set(data.peers.map(p => p.id));
+                swarmConnections.forEach(c => {
+                    if (!authorizedIds.has(c.peer)) {
+                        c._swarmAuthorized = false;
+                        try { c.close(); } catch(e) {}
+                    }
+                });
+                swarmConnections = swarmConnections.filter(c => authorizedIds.has(c.peer));
+                if (typeof swarmBitfields !== 'undefined') {
+                    const hostPeerId = hostConnection ? hostConnection.peer : null;
+                    const myPeerId = peer ? peer.id : null;
+                    for (const key of Array.from(swarmBitfields.keys())) {
+                        const sepIdx = key.indexOf(':');
+                        if (sepIdx === -1) continue;
+                        const pid = key.slice(0, sepIdx);
+                        if (pid !== hostPeerId && pid !== 'host' && pid !== myPeerId && !authorizedIds.has(pid)) {
+                            swarmBitfields.delete(key);
+                        }
+                    }
+                }
             } else if (data.type === 'WHISPER') {
                 handleWhisper(data);
 } else if (data.type === 'CHAT_MSG') {
@@ -5951,15 +6270,19 @@ async function initClient() {
                 clientUnlockedVaults[data.folderId] = true;
                 autoEnterFolderId = data.folderId;
                 if (guestOtpEntryModal) guestOtpEntryModal.classList.add('hidden');
+                let enteredNativeVault = false;
                 if (clientVFS && clientVFS.children) {
                     const found = clientVFS.children.find(c => c.id === data.folderId);
-                    if (found) clientCurrentDir = found;
+                    if (found) {
+                        navigateClientExplorer(found);
+                        enteredNativeVault = true;
+                    }
                 }
                 if (data.permission === 'write') {
                     myPermissions.nativeVaultWrite = true;
                     if (btnUploadFilesClient) btnUploadFilesClient.classList.remove('hidden');
                 }
-                renderClientExplorer();
+                if (!enteredNativeVault) renderClientExplorer();
             } else if (data.type === 'NATIVE_VAULT_AUTH_FAIL') {
                 cyberAlert("Incorrect Native Vault PIN.", "AUTH ERROR", true);
             } else if (data.type === 'NATIVE_VAULT_ACCESS_DENIED') {
@@ -6042,7 +6365,11 @@ async function initClient() {
         });
         
         hostConnection.on('close', () => {
-            if (typeof connectionTimeout !== 'undefined') clearTimeout(connectionTimeout);
+            if (clientConnectionTimeout) {
+                clearTimeout(clientConnectionTimeout);
+                clientConnectionTimeout = null;
+            }
+            isClientAuthenticated = false;
             if (isServerBurned || isBurnSequenceActive) {
                 triggerBurnSequence();
                 return;
@@ -6213,14 +6540,26 @@ btnRequestFile.addEventListener('click', async () => {
     }
 });
 
+function navigateClientExplorer(node, { returnFocusId = null } = {}) {
+    if (!node) return;
+    clientCurrentDir = node;
+    lastSelectedClientIndex = -1;
+    if (clientExplorerGrid) {
+        if (returnFocusId) clientExplorerGrid.dataset.focusId = returnFocusId;
+        clientExplorerGrid.dataset.focusPending = '1';
+    }
+    renderClientExplorer();
+}
+
 function renderClientExplorer() {
     if (!clientCurrentDir) return;
+    const hadGridFocus = !!clientExplorerGrid && clientExplorerGrid.contains(document.activeElement);
+    const shouldRestoreFocus = hadGridFocus || (!!clientExplorerGrid && clientExplorerGrid.dataset.focusPending === '1');
+    if (clientExplorerGrid) delete clientExplorerGrid.dataset.focusPending;
     if (clientExplorerGrid) clientExplorerGrid.classList.toggle('list-view', isListView);
     
-    renderBreadcrumbs(clientCurrentDir, clientBreadcrumbs, (node) => {
-        clientCurrentDir = node;
-        lastSelectedClientIndex = -1;
-        renderClientExplorer();
+    renderBreadcrumbs(clientCurrentDir, clientBreadcrumbs, (node, focusId) => {
+        navigateClientExplorer(node, { returnFocusId: focusId });
     });
     
     clientExplorerGrid.innerHTML = '';
@@ -6232,6 +6571,14 @@ function renderClientExplorer() {
     
     if (itemsToRender.length === 0) {
         clientExplorerGrid.innerHTML = `<p style="color: var(--text-muted); padding: 1rem;">${clientSearchQuery ? 'No matching files found' : 'Folder is empty'}</p>`;
+        if (shouldRestoreFocus) {
+            if (clientSearchQuery) {
+                const search = document.getElementById('client-search');
+                if (search) search.focus();
+            } else {
+                focusExplorerFallback(clientExplorerGrid, clientBreadcrumbs);
+            }
+        }
         return;
     }
     
@@ -6419,8 +6766,7 @@ function renderClientExplorer() {
                     if (folderPasswordModal) folderPasswordModal.classList.remove('hidden');
                     setTimeout(() => { if (folderPasswordInput) folderPasswordInput.focus(); }, 100);
                 } else {
-                    clientCurrentDir = child;
-                    renderClientExplorer();
+                    navigateClientExplorer(child);
                 }
             } else {
                 // Open Preview Modal
@@ -6478,26 +6824,7 @@ function renderClientExplorer() {
         });
         item.addEventListener('contextmenu', (e) => {
             e.preventDefault();
-            contextTargetId = child.id;
-            
-            // If right-clicked item is not part of multi-selection, clear previous multi-selection
-            if (!clientSelectedNodes.has(child.id)) {
-                clientSelectedNodes.clear();
-                document.querySelectorAll('#client-file-grid .file-item.selected').forEach(el => el.classList.remove('selected'));
-                updateBatchBar();
-            }
-
-            const isTargetSelected = clientSelectedNodes.has(child.id) && clientSelectedNodes.size > 1;
-            const delLabel = document.getElementById('ctx-delete-label');
-            if (delLabel) {
-                delLabel.textContent = isTargetSelected ? `Delete (${clientSelectedNodes.size} items)` : 'Delete';
-            }
-            contextMenu.style.left = `${e.clientX}px`;
-            contextMenu.style.top = `${e.clientY}px`;
-            
-            configureContextMenuForTarget(child, false);
-            
-            contextMenu.classList.remove('hidden');
+            openItemMenu(child, false, { x: e.clientX, y: e.clientY, returnFocusEl: item });
         });
         
         if (child.type === 'file' && typeof getCachedTransferMeta === 'function') {
@@ -6517,8 +6844,20 @@ function renderClientExplorer() {
             }).catch(() => {});
         }
 
-        clientExplorerGrid.appendChild(item);
+        const wrap = document.createElement('div');
+        wrap.className = 'file-item-wrap';
+        wrap.appendChild(item);
+        enhanceExplorerItem(item, child, {
+            grid: clientExplorerGrid,
+            isHostSide: false,
+            wrap,
+            activate: () => item.click()
+        });
+
+        clientExplorerGrid.appendChild(wrap);
     });
+
+    restoreExplorerTabStop(clientExplorerGrid, shouldRestoreFocus, clientBreadcrumbs);
 }
 
 
@@ -6643,6 +6982,11 @@ async function triggerDownload(fileData, name, mime, fileId = null) {
 
 // --- UTILS ---
 async function sendFileInChunks(conn, fileId, fileBlob, fileName, fileMime, typeStr, extraData = {}) {
+    if (!conn || !conn.open) return;
+    if (typeof isHost !== 'undefined' && isHost && !conn.isAuthenticated) {
+        if (typeof failTransfer === 'function') failTransfer(fileId, 'AUTH REQUIRED');
+        return;
+    }
     let totalChunks = Math.ceil(fileBlob.size / CHUNK_SIZE);
     if (totalChunks === 0) totalChunks = 1; // Ensure at least 1 chunk for 0-byte files
     conn.send({ type: typeStr + '_START', id: fileId, name: fileName, mime: fileMime, size: fileBlob.size, totalChunks, ...extraData });
@@ -6672,8 +7016,8 @@ async function sendFileInChunks(conn, fileId, fileBlob, fileName, fileMime, type
     let nextChunkPromise = readSlice(0);
 
     for (let i = 0; i < totalChunks; i++) {
-        if (!conn.open || isServerBurned) {
-            console.warn("Connection closed during transfer, aborting:", fileId);
+        if (!conn.open || isServerBurned || (typeof isHost !== 'undefined' && isHost && !conn.isAuthenticated)) {
+            console.warn("Connection closed or unauthorized during transfer, aborting:", fileId);
             failTransfer(fileId, 'DISCONNECTED');
             break;
         }
@@ -6713,7 +7057,7 @@ async function sendFileInChunks(conn, fileId, fileBlob, fileName, fileMime, type
                     }
                 }, 40);
             });
-            if (!conn.open || isServerBurned) {
+            if (!conn.open || isServerBurned || (typeof isHost !== 'undefined' && isHost && !conn.isAuthenticated)) {
                 failTransfer(fileId, 'DISCONNECTED');
                 break;
             }
@@ -6736,7 +7080,7 @@ async function sendFileInChunks(conn, fileId, fileBlob, fileName, fileMime, type
             console.warn("Chunk send error, retrying...", e);
             try {
                 await new Promise(r => setTimeout(r, 100));
-                if (!conn.open || isServerBurned) { failTransfer(fileId, 'ABORTED'); break; }
+                if (!conn.open || isServerBurned || (typeof isHost !== 'undefined' && isHost && !conn.isAuthenticated)) { failTransfer(fileId, 'ABORTED'); break; }
                 conn.send({ type: typeStr, id: fileId, index: i, chunk: arrayBuffer });
                 updateTransferProgress(fileId, arrayBuffer.byteLength, fileBlob.size);
                 if (i === totalChunks - 1) finishTransfer(fileId);
@@ -6943,7 +7287,7 @@ btnSaveNote.addEventListener('click', async () => {
         saveVFSToDB();
         renderHostExplorer();
         broadcastTree();
-        notifyFileAdded(name);
+        notifyFileAdded(name, vfs.currentDir);
     } else {
         // GUEST
         if (!currentEditorFileId) {
@@ -6960,7 +7304,11 @@ btnSaveNote.addEventListener('click', async () => {
 
 document.addEventListener('click', (e) => {
     if (!e.target.closest('.context-menu')) {
-        contextMenu.classList.add('hidden');
+        // Restore the trigger when the click lands on blank space. If it lands
+        // on another control/card (or inside a modal), leave focus there so we
+        // don't steal it or escape a dialog's focus trap.
+        const clickedInteractive = e.target.closest('.file-item, .modal, button, a[href], input, select, textarea, [contenteditable="true"], [tabindex]:not([tabindex="-1"])');
+        closeContextMenu(!clickedInteractive);
         contextTargetId = null;
     }
     if (!e.target.closest('.file-item') && !e.target.closest('#batch-actions-bar') && !e.target.closest('.context-menu') && !e.target.closest('.modal') && !e.target.closest('.header-btn')) {
@@ -6972,7 +7320,7 @@ document.addEventListener('click', (e) => {
 
 document.addEventListener('contextmenu', (e) => {
     if (!e.target.closest('.file-item')) {
-        contextMenu.classList.add('hidden');
+        closeContextMenu();
         contextTargetId = null;
     }
 });
@@ -7058,11 +7406,14 @@ if (ctxOpen) {
             if (node.type === 'file') {
                 await openHostFilePreview(node);
             } else if (node.type === 'folder') {
-                if (node.isNuclear && !unlockedVaults[node.id]) {
+                if (node.isNuclear && !unlockedVaults[node.id] && !nuclearUnlocked.has(node.id)) {
                     openNuclearModal(node);
                 } else if ((node.isVault || node.isLocked) && node.password && !unlockedVaults[node.id]) {
                     vaultPasswordModal.classList.remove('hidden');
                     vaultPasswordInput.value = '';
+                    if (window._activeHostVaultUnlock) {
+                        btnConfirmVaultPassword.removeEventListener('click', window._activeHostVaultUnlock);
+                    }
                     const handleUnlock = async () => {
                         const pass = vaultPasswordInput.value;
                         if (!pass) return await cyberAlert("Password required to access this folder", "FOLDER LOCKED", true);
@@ -7070,20 +7421,21 @@ if (ctxOpen) {
                             return await cyberAlert("Incorrect password. Access denied.", "ACCESS DENIED", true);
                         }
                         btnConfirmVaultPassword.removeEventListener('click', handleUnlock);
+                        window._activeHostVaultUnlock = null;
                         vaultPasswordModal.classList.add('hidden');
                         unlockedVaults[node.id] = pass;
-                        vfs.currentDir = node;
-                        renderHostExplorer();
+                        navigateHostExplorer(node);
                         broadcastTree();
                     };
+                    window._activeHostVaultUnlock = handleUnlock;
                     btnConfirmVaultPassword.addEventListener('click', handleUnlock);
                     btnCloseVaultModal.addEventListener('click', () => {
                         btnConfirmVaultPassword.removeEventListener('click', handleUnlock);
+                        window._activeHostVaultUnlock = null;
                         vaultPasswordModal.classList.add('hidden');
                     }, { once: true });
                 } else {
-                    vfs.currentDir = node;
-                    renderHostExplorer();
+                    navigateHostExplorer(node);
                 }
             }
         } else {
@@ -7141,14 +7493,13 @@ if (ctxOpen) {
                     if (folderPasswordModal) folderPasswordModal.classList.remove('hidden');
                     setTimeout(() => { if (folderPasswordInput) folderPasswordInput.focus(); }, 100);
                 } else {
-                    clientCurrentDir = node;
-                    renderClientExplorer();
+                    navigateClientExplorer(node);
                 }
             }
         }
         
         contextTargetId = null;
-        contextMenu.classList.add('hidden');
+        closeContextMenu();
     });
 }
 
@@ -7204,7 +7555,7 @@ if (ctxDownload) {
         }
         
         contextTargetId = null;
-        contextMenu.classList.add('hidden');
+        closeContextMenu();
     });
 }
 
@@ -7213,7 +7564,7 @@ ctxLock.addEventListener('click', async () => {
     if (!contextTargetId) return;
     const node = vfs.findNode(contextTargetId);
     contextTargetId = null;
-    contextMenu.classList.add('hidden');
+    closeContextMenu();
 
     if (node && node.type === 'folder') {
         targetLockFolderNode = node;
@@ -7252,10 +7603,16 @@ if (ctxMultisig) {
         if (!contextTargetId) return;
         const targetId = contextTargetId;
         contextTargetId = null;
-        contextMenu.classList.add('hidden');
+        closeContextMenu();
 
         const node = vfs.findNode(targetId);
         if (node && node.type === 'folder') {
+            // A concealed folder can never be unlocked by quorum, so arming it would
+            // create a vault that cannot be opened. Refuse up front.
+            if (isNodeConcealed(node)) {
+                showToast("Nuclear Vaults cannot be armed on Dead Drop folders.");
+                return;
+            }
             if (node.isNuclear) {
                 const confirmed = await cyberConfirm("Disarm this Nuclear Vault?", "NUCLEAR PROTOCOL");
                 if (confirmed) {
@@ -7716,7 +8073,7 @@ if (ctxBurn) {
         if (!contextTargetId) return;
         const targetId = contextTargetId;
         contextTargetId = null;
-        contextMenu.classList.add('hidden');
+        closeContextMenu();
         openBurnProtocolModal(targetId);
     });
 }
@@ -7737,7 +8094,7 @@ ctxDelete.addEventListener('click', async () => {
             targetIds.forEach(id => hostConnection.send({ type: 'CLIENT_DELETE_NODE', id }));
             clientSelectedNodes.clear();
             contextTargetId = null;
-            contextMenu.classList.add('hidden');
+            closeContextMenu();
             updateBatchBar();
             showToast(`Deletion request sent for ${count} item${count > 1 ? 's' : ''}`);
         }
@@ -7755,7 +8112,7 @@ ctxDelete.addEventListener('click', async () => {
         });
         selectedNodes.clear();
         contextTargetId = null;
-        contextMenu.classList.add('hidden');
+        closeContextMenu();
         saveVFSToDB();
         renderHostExplorer();
         broadcastTree();
@@ -7776,7 +8133,7 @@ if (ctxDeaddrop) {
             renderHostExplorer();
             broadcastTree();
         }
-        contextMenu.classList.add('hidden');
+        closeContextMenu();
     });
 }
 
@@ -7893,6 +8250,14 @@ const btnCancelBatchMove = document.getElementById('btn-cancel-batch-move');
 const batchMoveModal = document.getElementById('batch-move-modal');
 const btnSelectModeHost = document.getElementById('btn-select-mode-host');
 const btnSelectModeClient = document.getElementById('btn-select-mode-client');
+
+function syncExplorerChromeA11y() {
+    if (btnSelectModeHost) btnSelectModeHost.setAttribute('aria-pressed', String(isSelectModeHost));
+    if (btnSelectModeClient) btnSelectModeClient.setAttribute('aria-pressed', String(isSelectModeClient));
+    if (btnViewToggleHost) btnViewToggleHost.setAttribute('aria-pressed', String(isListView));
+    if (btnViewToggleClient) btnViewToggleClient.setAttribute('aria-pressed', String(isListView));
+}
+syncExplorerChromeA11y();
 
 if (btnBatchClear) btnBatchClear.addEventListener('click', clearAllSelection);
 if (btnBatchMove) btnBatchMove.addEventListener('click', openBatchMoveModal);
@@ -8017,6 +8382,7 @@ if (btnSelectModeHost) {
     btnSelectModeHost.addEventListener('click', () => {
         isSelectModeHost = !isSelectModeHost;
         btnSelectModeHost.classList.toggle('active', isSelectModeHost);
+        syncExplorerChromeA11y();
         if (hostExplorerGrid) hostExplorerGrid.classList.toggle('select-mode-active', isSelectModeHost);
         if (!isSelectModeHost) {
             selectedNodes.clear();
@@ -8032,6 +8398,7 @@ if (btnSelectModeClient) {
     btnSelectModeClient.addEventListener('click', () => {
         isSelectModeClient = !isSelectModeClient;
         btnSelectModeClient.classList.toggle('active', isSelectModeClient);
+        syncExplorerChromeA11y();
         if (clientExplorerGrid) clientExplorerGrid.classList.toggle('select-mode-active', isSelectModeClient);
         if (!isSelectModeClient) {
             clientSelectedNodes.clear();
@@ -8187,7 +8554,7 @@ ctxRename.addEventListener('click', async () => {
     if (!contextTargetId) return;
     const targetId = contextTargetId;
     contextTargetId = null;
-    contextMenu.classList.add('hidden');
+    closeContextMenu();
     
     if (typeof hostConnection !== 'undefined' && hostConnection && hostConnection.open) {
         const node = findClientNode(clientVFS, targetId);
@@ -8215,11 +8582,13 @@ function searchVFS(dir, query, results) {
     if (!dir || !Array.isArray(dir.children)) return;
     dir.children.forEach(c => {
         if (!c) return;
-        if (c.isHidden && !showDeadDrops) return;
+        if (isNodeConcealed(c) && !(isHost && hostRevealDeadDrops)) return;
         if (c.name && c.name.toLowerCase().includes(query)) results.push(c);
         if (c.type === 'folder') {
             const isFolderSecured = !!(c.isLocked || c.isVault || c.isNuclear || c.password || c.hasPassword || c.isSecured || c.isNativeRoot);
-            const isFolderUnlocked = isHost ? (!!unlockedVaults[c.id] || !!c.isNativeRoot) : !!(c.isUnlocked || (typeof clientUnlockedVaults !== 'undefined' && clientUnlockedVaults[c.id]));
+            const isFolderUnlocked = isHost
+                ? (!!unlockedVaults[c.id] || nuclearUnlocked.has(c.id) || !!c.isNativeRoot)
+                : !!(c.isUnlocked || (typeof clientUnlockedVaults !== 'undefined' && clientUnlockedVaults[c.id]) || clientNuclearUnlocked.has(c.id));
             if (!isFolderSecured || isFolderUnlocked) {
                 searchVFS(c, query, results);
             }
@@ -12217,10 +12586,9 @@ function updateNuclearModalUI(folderId, current, required) {
     }
 }
 
-function handleNuclearUnlockSuccess(folderId, pin) {
-    if (typeof clientUnlockedVaults !== 'undefined') {
-        clientUnlockedVaults[folderId] = pin;
-    }
+function handleNuclearUnlockSuccess(folderId) {
+    // Marker only: the PIN never arrives over the wire, so it cannot be cached.
+    if (typeof clientNuclearUnlocked !== 'undefined') clientNuclearUnlocked.add(folderId);
     if (activeNuclearFolderId === folderId) {
         document.getElementById('nuclear-vote-modal').classList.add('hidden');
         showToast("Nuclear Vault Unlocked!", "success");
@@ -13032,7 +13400,7 @@ function broadcastJukebox(type, fileId, time) {
 function hideContextMenu() {
     contextTargetId = null;
     if (typeof contextMenu !== 'undefined' && contextMenu) {
-        contextMenu.classList.add('hidden');
+        closeContextMenu();
     }
 }
 
@@ -14019,19 +14387,22 @@ function flushSwarmHaves() {
         if (!isHost && hostConnection && hostConnection.open) {
             try { hostConnection.send(msg); } catch(e) {}
         }
-        if (Array.isArray(swarmConnections)) {
+        if (Array.isArray(swarmConnections) && isGuestSwarmFileSafeForDirectPeers(fileId)) {
             swarmConnections.forEach(c => {
-                if (c.open) {
+                if (c.open && c._swarmAuthorized && isSwarmPeerAuthorized(c.peer)) {
                     try { c.send(msg); } catch(e) {}
                 }
             });
         }
         if (typeof isHost !== 'undefined' && isHost && Array.isArray(connections)) {
-            connections.forEach(c => {
-                if (c.open && c.isAuthenticated) {
-                    try { c.send(msg); } catch(e) {}
-                }
-            });
+            const node = vfs.findNode(fileId);
+            if (node) {
+                connections.forEach(c => {
+                    if (c.open && c.isAuthenticated && isNodeAuthorizedForConnection(node, c)) {
+                        try { c.send(msg); } catch(e) {}
+                    }
+                });
+            }
         }
     });
 }
@@ -14122,9 +14493,9 @@ function cacheSeededSwarmFile(fileId, blob, meta = {}) {
     if (!isHost && hostConnection && hostConnection.open) {
         try { hostConnection.send(msg); } catch (e) {}
     }
-    if (Array.isArray(swarmConnections)) {
+    if (Array.isArray(swarmConnections) && isGuestSwarmFileSafeForDirectPeers(fileId)) {
         swarmConnections.forEach(c => {
-            if (c.open) {
+            if (c.open && c._swarmAuthorized && isSwarmPeerAuthorized(c.peer)) {
                 try { c.send(msg); } catch (e) {}
             }
         });
@@ -14132,13 +14503,15 @@ function cacheSeededSwarmFile(fileId, blob, meta = {}) {
 }
 
 function sendExistingSwarmBitfieldsToConn(conn) {
-    if (!conn || !conn.open || typeof swarmBitfields === 'undefined') return;
+    if (!conn || !conn.open || !conn.isAuthenticated || typeof swarmBitfields === 'undefined') return;
     swarmBitfields.forEach((bitfield, key) => {
         const sepIdx = key.indexOf(':');
         if (sepIdx === -1) return;
         const peerId = key.slice(0, sepIdx);
         const fileId = key.slice(sepIdx + 1);
         if (peerId === conn.peer) return;
+        const node = vfs.findNode(fileId);
+        if (!node || !isNodeAuthorizedForConnection(node, conn)) return;
         // Verify peer is still connected
         const peerStillActive = connections.some(c => c.peer === peerId && c.open && c.isAuthenticated);
         if (!peerStillActive) return;
@@ -14156,8 +14529,30 @@ function sendExistingSwarmBitfieldsToConn(conn) {
     });
 }
 
+// Guest-to-guest swarm is only for files outside secured trees. Vault,
+// password-folder, nuclear, native, and Dead Drop content stays host-only so a
+// peer that cached a chunk cannot bypass the host's per-connection checks.
+function isGuestSwarmFileSafeForDirectPeers(fileId) {
+    if (typeof isHost !== 'undefined' && isHost) return true;
+    if (typeof clientVFS === 'undefined' || !clientVFS) return false;
+    const node = findClientNode(clientVFS, fileId);
+    if (!node || node.type !== 'file') return false;
+    let current = node;
+    while (current) {
+        if (current.isVault || current.isLocked || current.isSecured || current.isNuclear ||
+            current.isNative || current.isNativeRoot || current.isHidden || current.isHoneyPot ||
+            current.hasPassword || current.password) return false;
+        current = current.parent;
+    }
+    return true;
+}
+
 async function handleGuestSwarmChunkRequest(conn, fileId, chunkIndex, requesterPeer = null) {
     try {
+        // Host requests (including relayed guest requests) are already authorized
+        // against vfs. Direct guest peers are not, so never serve them protected
+        // content that may be cached from an unlocked vault.
+        if (conn !== hostConnection && (!conn._swarmAuthorized || !isSwarmPeerAuthorized(conn.peer) || !isGuestSwarmFileSafeForDirectPeers(fileId))) return;
         let chunkData = null;
         // 1. Check active SwarmDownloader in-memory chunks
         if (activeSwarmDownloads.has(fileId)) {
@@ -14278,6 +14673,9 @@ class SwarmDownloader {
         this.peerStats = new Map(); // peerId -> chunkCount
         this.meshChunksCount = 0;
         this.hostChunksCount = 0;
+        // Protected files must not be pulled from a direct guest peer; the host
+        // relay re-checks both endpoints against the live tree.
+        this.allowDirectPeers = isGuestSwarmFileSafeForDirectPeers(fileId);
     }
 
     async start() {
@@ -14359,16 +14757,19 @@ class SwarmDownloader {
         const eligible = [];
         const directPeersAdded = new Set();
 
-        // 1. Direct WebRTC mesh peers that have this chunk
-        swarmConnections.forEach(conn => {
-            if (conn.open) {
-                const bitfield = swarmBitfields.get(`${conn.peer}:${this.fileId}`);
-                if (bitfield && bitfield.has(chunkIndex)) {
-                    eligible.push({ conn, peerKey: conn.peer, isHost: false, viaRelay: false });
-                    directPeersAdded.add(conn.peer);
+        // 1. Direct WebRTC mesh peers that have this chunk. Protected files never
+        // use direct peers; their chunks must come from the authorized host path.
+        if (this.allowDirectPeers) {
+            swarmConnections.forEach(conn => {
+                if (conn.open) {
+                    const bitfield = swarmBitfields.get(`${conn.peer}:${this.fileId}`);
+                    if (bitfield && bitfield.has(chunkIndex)) {
+                        eligible.push({ conn, peerKey: conn.peer, isHost: false, viaRelay: false });
+                        directPeersAdded.add(conn.peer);
+                    }
                 }
-            }
-        });
+            });
+        }
 
         // 2. Mesh peers known via swarmBitfields (relayed via Host if direct connection not yet open)
         if (!isHost && hostConnection && hostConnection.open) {
@@ -15291,6 +15692,12 @@ function applyPendingWatchPartyState(mediaEl) {
 
 async function startWatchPartyForNode(node) {
     if (!node || node.type !== 'file') return;
+    // A Watch Party broadcasts the filename and streams the bytes to every peer,
+    // so a Dead Drop file cannot be shared this way.
+    if (isNodeConcealed(node)) {
+        showToast('Watch Party is unavailable for Dead Drop files.');
+        return;
+    }
     watchPartyFileId = node.id;
     currentMediaNodeMeta = { id: node.id, name: node.name, mime: node.mime, size: node.size };
 
@@ -15454,7 +15861,7 @@ async function handleIncomingWatchPartyMessage(data) {
 
 if (ctxWatchParty) {
     ctxWatchParty.addEventListener('click', async () => {
-        contextMenu.classList.add('hidden');
+        closeContextMenu();
         if (!contextTargetId) return;
         const node = isHost ? vfs.findNode(contextTargetId) : findClientNode(clientVFS, contextTargetId);
         if (node && node.type === 'file') {
@@ -15476,6 +15883,14 @@ if (btnWatchPartyToggle) {
         const nodeName = (currentMediaNodeMeta && currentMediaNodeMeta.name) || (mediaTitle ? mediaTitle.innerText : 'Media');
         const nodeMime = (currentMediaNodeMeta && currentMediaNodeMeta.mime) || 'video/mp4';
         const nodeSize = (currentMediaNodeMeta && currentMediaNodeMeta.size) || 0;
+        // Never broadcast a filename or stream that belongs to a Dead Drop.
+        if (isHost) {
+            const wpNode = vfs.findNode(nodeId);
+            if (wpNode && isNodeConcealed(wpNode)) {
+                showToast('Watch Party is unavailable for Dead Drop files.');
+                return;
+            }
+        }
         watchPartyFileId = nodeId;
         setWatchPartyUIActive(true, 'Synced across swarm');
         const senderName = (typeof getMyAlias === 'function') ? getMyAlias() : (isHost ? 'Host' : guestAlias);
@@ -16628,3 +17043,453 @@ if (btnImportWorkspace && lcroomImportInput) {
         lcroomImportInput.value = '';
     });
 }
+
+// =========================================================================
+// KEYBOARD, TOUCH & DIALOG ACCESSIBILITY
+// -------------------------------------------------------------------------
+// Explorer items are roving-tabindex controls: each grid is a single Tab stop,
+// arrow keys move between items, Enter opens, Space selects, and Shift+F10 /
+// ContextMenu opens the per-item action menu that the ⋯ button exposes on
+// touch. Dialogs get a shared focus trap, initial focus, focus restore and a
+// labelled dialog role, so Tab can never leave an open modal.
+// =========================================================================
+
+function formatA11ySize(bytes) {
+    const n = Number(bytes) || 0;
+    if (n < 1024) return `${n} bytes`;
+    if (n < 1024 * 1024) return `${Math.round(n / 1024)} kilobytes`;
+    if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} megabytes`;
+    return `${(n / 1024 / 1024 / 1024).toFixed(1)} gigabytes`;
+}
+
+function getExplorerItems(grid) {
+    if (!grid) return [];
+    return Array.from(grid.querySelectorAll('.file-item'));
+}
+
+function setRovingTabStop(grid, item) {
+    if (!grid) return;
+    getExplorerItems(grid).forEach(el => {
+        const isStop = el === item;
+        el.tabIndex = isStop ? 0 : -1;
+        const actions = el.parentElement ? el.parentElement.querySelector('.item-actions') : null;
+        if (actions) actions.tabIndex = isStop ? 0 : -1;
+    });
+    if (item && item.dataset && item.dataset.id) grid.dataset.focusId = item.dataset.id;
+}
+
+function focusExplorerFallback(grid, breadcrumbs) {
+    const gridAction = grid ? grid.querySelector('.empty-drop-actions button') : null;
+    const crumbAction = breadcrumbs ? (breadcrumbs.querySelector('.crumb-up-btn') || breadcrumbs.querySelector('.crumb')) : null;
+    const target = gridAction || crumbAction;
+    if (target) target.focus({ preventScroll: true });
+}
+
+function restoreExplorerTabStop(grid, focusGrid, breadcrumbs = null) {
+    const items = getExplorerItems(grid);
+    if (!items.length) {
+        if (focusGrid) focusExplorerFallback(grid, breadcrumbs);
+        return;
+    }
+    const remembered = grid.dataset ? grid.dataset.focusId : null;
+    const target = (remembered && items.find(el => el.dataset.id === remembered)) || items[0];
+    setRovingTabStop(grid, target);
+    if (focusGrid) target.focus({ preventScroll: false });
+}
+
+function moveExplorerFocus(grid, current, key) {
+    const items = getExplorerItems(grid);
+    const idx = items.indexOf(current);
+    if (idx === -1) return;
+    let columns = 1;
+    if (!grid.classList.contains('list-view') && window.getComputedStyle) {
+        const template = window.getComputedStyle(grid).gridTemplateColumns || '';
+        const count = template.split(' ').filter(Boolean).length;
+        if (count > 0) columns = count;
+    }
+    let next = idx;
+    if (key === 'ArrowRight') next = Math.min(items.length - 1, idx + 1);
+    else if (key === 'ArrowLeft') next = Math.max(0, idx - 1);
+    else if (key === 'ArrowDown') next = Math.min(items.length - 1, idx + columns);
+    else if (key === 'ArrowUp') next = Math.max(0, idx - columns);
+    else if (key === 'Home') next = 0;
+    else if (key === 'End') next = items.length - 1;
+    if (next !== idx) {
+        setRovingTabStop(grid, items[next]);
+        items[next].focus();
+    }
+}
+
+function enhanceExplorerItem(item, child, { grid, isHostSide, activate, wrap }) {
+    const isFolder = child.type === 'folder';
+    const labelParts = [isFolder ? 'Folder' : 'File', child.name];
+    if (!isFolder && typeof child.size === 'number' && child.size > 0) {
+        labelParts.push(formatA11ySize(child.size));
+    }
+    if (isFolder) {
+        const secured = !!(child.isLocked || child.password || child.isVault || child.isNuclear || (!isHostSide && child.isSecured));
+        if (secured) {
+            const unlocked = isHostSide
+                ? (!!unlockedVaults[child.id] || nuclearUnlocked.has(child.id))
+                : !!child.isUnlocked;
+            labelParts.push(unlocked ? 'unlocked' : 'locked');
+        }
+    }
+    if (child.isHidden) labelParts.push('dead drop');
+    if (child.isBurn || child.burnMaxDownloads || child.burnExpiresAt) labelParts.push('self-destruct armed');
+    item.setAttribute('role', 'button');
+    item.setAttribute('aria-pressed', item.classList.contains('selected') ? 'true' : 'false');
+    item.setAttribute('aria-label', labelParts.join(', '));
+    item.tabIndex = -1;
+
+    const actions = document.createElement('button');
+    actions.type = 'button';
+    actions.className = 'item-actions';
+    actions.tabIndex = -1;
+    actions.setAttribute('aria-haspopup', 'menu');
+    actions.setAttribute('aria-expanded', 'false');
+    actions.setAttribute('aria-label', `Actions for ${child.name}`);
+    actions.title = 'Actions';
+    actions.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"></circle><circle cx="12" cy="12" r="1.8"></circle><circle cx="19" cy="12" r="1.8"></circle></svg>';
+    actions.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        openItemMenu(child, isHostSide, { anchorEl: actions });
+    });
+    wrap.appendChild(actions);
+
+    item.addEventListener('focus', () => setRovingTabStop(grid, item));
+    item.addEventListener('keydown', (e) => {
+        if (e.target !== item) return; // the action button handles its own keys
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            activate();
+        } else if (e.key === ' ' || e.key === 'Spacebar') {
+            e.preventDefault();
+            const checkbox = item.querySelector('.item-select-checkbox');
+            if (checkbox) checkbox.click();
+            else item.click();
+        } else if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+            e.preventDefault();
+            openItemMenu(child, isHostSide, { anchorEl: actions, returnFocusEl: item });
+        } else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
+            e.preventDefault();
+            moveExplorerFocus(grid, item, e.key);
+        }
+    });
+}
+
+// --- Context / action menu ------------------------------------------------
+let contextMenuReturnFocus = null;
+let contextMenuTrigger = null;
+
+function getVisibleContextMenuItems() {
+    if (!contextMenu) return [];
+    return Array.from(contextMenu.querySelectorAll('.context-item')).filter(el =>
+        !el.classList.contains('hidden') && el.style.display !== 'none' && el.getClientRects().length > 0
+    );
+}
+
+function closeContextMenu(restoreFocus = false) {
+    if (!contextMenu) return;
+    contextMenu.classList.add('hidden');
+    if (contextMenuTrigger) {
+        contextMenuTrigger.setAttribute('aria-expanded', 'false');
+        contextMenuTrigger = null;
+    }
+    const returnTarget = contextMenuReturnFocus;
+    contextMenuReturnFocus = null;
+    if (restoreFocus && returnTarget && returnTarget.isConnected && typeof returnTarget.focus === 'function') {
+        returnTarget.focus({ preventScroll: true });
+    }
+}
+
+function openItemMenu(node, isHostSide, { anchorEl = null, x = null, y = null, returnFocusEl = null } = {}) {
+    if (!contextMenu || !node) return;
+    contextTargetId = node.id;
+
+    const menuGrid = isHostSide ? hostExplorerGrid : clientExplorerGrid;
+    const menuItem = menuGrid ? getExplorerItems(menuGrid).find(el => el.dataset.id === node.id) : null;
+    if (menuGrid && menuItem) setRovingTabStop(menuGrid, menuItem);
+
+    const selectedSet = isHostSide ? selectedNodes : clientSelectedNodes;
+    const selectedSelector = isHostSide ? '#host-file-grid .file-item.selected' : '#client-file-grid .file-item.selected';
+    if (!selectedSet.has(node.id)) {
+        selectedSet.clear();
+        document.querySelectorAll(selectedSelector).forEach(el => el.classList.remove('selected'));
+        updateBatchBar();
+    }
+    const isTargetSelected = selectedSet.has(node.id) && selectedSet.size > 1;
+    const deleteLabel = document.getElementById('ctx-delete-label');
+    if (deleteLabel) {
+        deleteLabel.textContent = isTargetSelected ? `Delete (${selectedSet.size} items)` : 'Delete';
+    }
+
+    configureContextMenuForTarget(node, isHostSide);
+    contextMenu.classList.remove('hidden');
+
+    const pad = 8;
+    const rect = contextMenu.getBoundingClientRect();
+    let left = x === null ? pad : x;
+    let top = y === null ? pad : y;
+    if (anchorEl && anchorEl.getBoundingClientRect) {
+        const anchorRect = anchorEl.getBoundingClientRect();
+        left = anchorRect.left;
+        top = anchorRect.bottom + 6;
+        if (top + rect.height + pad > window.innerHeight) top = anchorRect.top - rect.height - 6;
+    }
+    left = Math.max(pad, Math.min(left, window.innerWidth - rect.width - pad));
+    top = Math.max(pad, Math.min(top, window.innerHeight - rect.height - pad));
+    contextMenu.style.left = `${left}px`;
+    contextMenu.style.top = `${top}px`;
+
+    if (contextMenuTrigger && contextMenuTrigger !== anchorEl) {
+        contextMenuTrigger.setAttribute('aria-expanded', 'false');
+    }
+    contextMenuReturnFocus = returnFocusEl || anchorEl || document.activeElement;
+    contextMenuTrigger = anchorEl && anchorEl.classList.contains('item-actions') ? anchorEl : null;
+    if (contextMenuTrigger) contextMenuTrigger.setAttribute('aria-expanded', 'true');
+
+    const firstItem = getVisibleContextMenuItems()[0];
+    if (firstItem) firstItem.focus({ preventScroll: true });
+}
+
+function initContextMenuA11y() {
+    if (!contextMenu) return;
+    contextMenu.setAttribute('role', 'menu');
+    contextMenu.setAttribute('aria-label', 'Item actions');
+    contextMenu.querySelectorAll('.context-item').forEach(el => {
+        el.setAttribute('role', 'menuitem');
+        el.tabIndex = -1;
+    });
+
+    // Restore focus before an item handler opens a dialog or re-renders, so the
+    // new dialog captures the card/button as its return target instead of <body>.
+    contextMenu.addEventListener('click', (e) => {
+        if (e.target.closest('.context-item')) closeContextMenu(true);
+    }, true);
+
+    contextMenu.addEventListener('keydown', (e) => {
+        const items = getVisibleContextMenuItems();
+        const idx = items.indexOf(document.activeElement);
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            e.preventDefault();
+            if (!items.length) return;
+            const dir = e.key === 'ArrowDown' ? 1 : -1;
+            const next = idx === -1 ? (dir === 1 ? 0 : items.length - 1) : (idx + dir + items.length) % items.length;
+            items[next].focus();
+        } else if (e.key === 'Home' || e.key === 'End') {
+            e.preventDefault();
+            if (!items.length) return;
+            items[e.key === 'Home' ? 0 : items.length - 1].focus();
+        } else if (e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            closeContextMenu(true);
+        } else if (e.key === 'Tab') {
+            e.preventDefault();
+            closeContextMenu(true);
+        } else if ((e.key === 'Enter' || e.key === ' ') && idx >= 0) {
+            e.preventDefault();
+            items[idx].click();
+        }
+    });
+}
+
+// --- Modal dialogs: focus trap, initial focus, restore --------------------
+const modalFocusStack = [];
+let lastFocusedOutsideModal = null;
+const MODAL_FOCUSABLE_SELECTOR = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [contenteditable="true"], [tabindex]:not([tabindex="-1"])';
+
+function isModalOpen(el) {
+    if (!el || !el.isConnected || el.classList.contains('hidden')) return false;
+    if (window.getComputedStyle && window.getComputedStyle(el).display === 'none') return false;
+    return el.getClientRects().length > 0;
+}
+
+function syncModalStackA11y() {
+    const top = modalFocusStack[modalFocusStack.length - 1] || null;
+    modalFocusStack.forEach(entry => {
+        const isTop = entry === top;
+        entry.el.setAttribute('aria-modal', isTop ? 'true' : 'false');
+        if (isTop) entry.el.removeAttribute('aria-hidden');
+        else entry.el.setAttribute('aria-hidden', 'true');
+    });
+}
+
+function getTopModalEntry() {
+    for (let i = modalFocusStack.length - 1; i >= 0; i--) {
+        if (isModalOpen(modalFocusStack[i].el)) return modalFocusStack[i];
+        popModal(modalFocusStack[i].el); // removes the stale entry and restores focus
+    }
+    return null;
+}
+
+function getFocusableWithin(container) {
+    return Array.from(container.querySelectorAll(MODAL_FOCUSABLE_SELECTOR)).filter(el => {
+        if (el.disabled) return false;
+        if (el.tabIndex < 0) return false;
+        if (el.closest('.hidden')) return false;
+        if (el.closest('[aria-hidden="true"]')) return false;
+        return el.getClientRects().length > 0;
+    });
+}
+
+function prepareModalA11y(el) {
+    if (!el.classList || !el.classList.contains('modal') || el.dataset.a11yReady === '1') return;
+    el.dataset.a11yReady = '1';
+    if (!el.hasAttribute('role')) el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-modal', 'true');
+    if (!el.hasAttribute('aria-label') && !el.hasAttribute('aria-labelledby')) {
+        const heading = Array.from(el.querySelectorAll('h1, h2, h3, h4')).find(h => h.textContent.trim());
+        if (heading) {
+            if (!heading.id) heading.id = `modal-heading-${Math.random().toString(36).slice(2, 8)}`;
+            el.setAttribute('aria-labelledby', heading.id);
+        } else {
+            el.setAttribute('aria-label', 'Dialog');
+        }
+    }
+}
+
+function findModalCloser(modal) {
+    const candidates = Array.from(modal.querySelectorAll('[data-modal-close], .btn-close-modal, button'));
+    return candidates.find(el => {
+        if (el.disabled || el.getClientRects().length === 0) return false;
+        if (el.hasAttribute('data-modal-close') || el.classList.contains('btn-close-modal')) return true;
+        const id = (el.id || '').toLowerCase();
+        return /^btn-(close|cancel)/.test(id) || /-(close|cancel)$/.test(id);
+    }) || null;
+}
+
+function pushModal(el) {
+    if (modalFocusStack.some(entry => entry.el === el)) return;
+    if (!el.hasAttribute('tabindex')) el.setAttribute('tabindex', '-1');
+
+    let previous = document.activeElement;
+    const activeIsUsable = previous && previous !== document.body && previous.isConnected && !el.contains(previous);
+    if (!activeIsUsable) previous = lastFocusedOutsideModal;
+
+    modalFocusStack.push({ el, previous });
+
+    const focusables = getFocusableWithin(el);
+    const preferred = focusables.find(item => /^(INPUT|TEXTAREA|SELECT)$/.test(item.tagName))
+        || focusables.find(item => item.classList.contains('custom-btn') && !item.classList.contains('btn-close-modal'))
+        || focusables[0]
+        || el;
+
+    // Focus immediately: deferring to rAF delays move-in in background tabs and
+    // gains nothing, since the dialog is already laid out at this point.
+    if (!isModalOpen(el)) return;
+    const top = getTopModalEntry();
+    if (!top || top.el !== el) return;
+    try { preferred.focus({ preventScroll: false }); } catch (err) { el.focus(); }
+    syncModalStackA11y();
+}
+
+function popModal(el) {
+    const idx = modalFocusStack.findIndex(entry => entry.el === el);
+    if (idx === -1) return;
+    const [entry] = modalFocusStack.splice(idx, 1);
+    syncModalStackA11y();
+    const active = document.activeElement;
+    const shouldRestore = !active || active === document.body || el.contains(active);
+    if (!shouldRestore || !entry.previous || !entry.previous.isConnected) return;
+
+    if (isModalOpen(el)) return;
+    const target = entry.previous;
+    if (target.isConnected && typeof target.focus === 'function' && target.getClientRects().length > 0) {
+        try { target.focus({ preventScroll: true }); } catch (err) {}
+    }
+}
+
+function initModalA11y() {
+    const modals = Array.from(document.querySelectorAll('.modal'));
+    modals.forEach(prepareModalA11y);
+
+    document.addEventListener('focusin', (e) => {
+        const top = getTopModalEntry();
+        if (!top || !top.el.contains(e.target)) {
+            if (e.target && e.target !== document.body) lastFocusedOutsideModal = e.target;
+        }
+    }, true);
+
+    const observer = new MutationObserver((mutations) => {
+        mutations.forEach((mutation) => {
+            const el = mutation.target;
+            if (!el || !el.classList || !el.classList.contains('modal')) return;
+            prepareModalA11y(el);
+            const entry = modalFocusStack.find(item => item.el === el);
+            const open = isModalOpen(el);
+            if (open && !entry) pushModal(el);
+            else if (!open && entry) popModal(el);
+        });
+    });
+    observer.observe(document.body, { attributes: true, attributeFilter: ['class'], subtree: true });
+
+    modals.forEach(el => { if (isModalOpen(el)) pushModal(el); });
+
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+            const top = getTopModalEntry();
+            if (!top) return;
+            if (top.el.id === 'cyber-dialog-modal') return; // own Escape handling
+            if (contextMenu && !contextMenu.classList.contains('hidden')) return;
+            const closer = findModalCloser(top.el);
+            if (closer) {
+                e.preventDefault();
+                closer.click();
+            }
+            return;
+        }
+        if (e.key !== 'Tab') return;
+        const top = getTopModalEntry();
+        if (!top) return;
+
+        const focusables = getFocusableWithin(top.el);
+        if (!focusables.length) {
+            e.preventDefault();
+            top.el.focus();
+            return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement;
+
+        if (!top.el.contains(active)) {
+            e.preventDefault();
+            first.focus();
+        } else if (e.shiftKey && (active === first || active === top.el)) {
+            e.preventDefault();
+            last.focus();
+        } else if (!e.shiftKey && active === last) {
+            e.preventDefault();
+            first.focus();
+        }
+    }, true);
+}
+
+function syncExplorerSelectionState(grid) {
+    if (!grid) return;
+    grid.querySelectorAll('.file-item').forEach(el => {
+        el.setAttribute('aria-pressed', el.classList.contains('selected') ? 'true' : 'false');
+    });
+}
+
+function initExplorerA11y() {
+    [[hostExplorerGrid, 'Files you are sharing'], [clientExplorerGrid, 'Files shared with you']].forEach(([grid, label]) => {
+        if (!grid) return;
+        grid.setAttribute('role', 'group');
+        grid.setAttribute('aria-label', label);
+        // Selection is driven by a `selected` class from many code paths; mirror it
+        // into aria-pressed so assistive tech can read the current state.
+        new MutationObserver(() => syncExplorerSelectionState(grid)).observe(grid, {
+            subtree: true,
+            attributes: true,
+            attributeFilter: ['class']
+        });
+    });
+}
+
+initExplorerA11y();
+initContextMenuA11y();
+initModalA11y();

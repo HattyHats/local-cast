@@ -615,12 +615,29 @@ header {
     padding: 0.2rem 0.4rem;
     border-radius: var(--radius-sm);
     transition: all 0.2s ease;
+    background: none;
+    border: 0;
+    font: inherit;
+    color: inherit;
+}
+
+.crumb:focus-visible {
+    outline: 2px solid var(--neon-blue);
+    outline-offset: 2px;
 }
 
 .crumb:hover {
     color: #fff;
     background: rgba(0, 240, 255, 0.15);
     text-shadow: 0 0 10px var(--neon-blue);
+}
+
+.crumb-current,
+.crumb-current:hover {
+    cursor: default;
+    color: inherit;
+    background: none;
+    text-shadow: none;
 }
 
 .crumb-separator {
@@ -659,7 +676,6 @@ header {
     background: rgba(255, 255, 255, 0.06);
     border-color: var(--neon-blue);
     box-shadow: 0 0 15px rgba(0, 240, 255, 0.2);
-    transform: translateY(-3px);
 }
 
 .file-item.selected {
@@ -856,6 +872,10 @@ header {
 
 #whisper-modal {
     z-index: 10005;
+}
+
+#password-modal {
+    z-index: 10040;
 }
 
 .glass-panel {
@@ -4528,6 +4548,133 @@ button, .file-item, .custom-btn, .header-btn {
 .file-item.burn-armed:hover {
     border-color: var(--neon-red);
     box-shadow: 0 0 14px rgba(255, 42, 109, 0.3);
+}
+
+/* ==========================================================================
+   EXPLORER KEYBOARD & TOUCH AFFORDANCES
+   ========================================================================== */
+.file-item:focus-visible {
+    outline: 2px solid var(--neon-blue) !important;
+    outline-offset: 2px;
+    box-shadow: 0 0 0 3px rgba(0, 240, 255, 0.18), 0 0 18px rgba(0, 240, 255, 0.3);
+}
+
+.file-item.folder:focus-visible {
+    outline-color: var(--neon-green) !important;
+    box-shadow: 0 0 0 3px rgba(57, 255, 20, 0.16), 0 0 18px rgba(57, 255, 20, 0.28);
+}
+
+.file-item-wrap {
+    position: relative;
+    display: flex;
+    min-width: 0;
+    transition: transform 0.2s ease;
+}
+
+.file-item-wrap > .file-item {
+    flex: 1 1 auto;
+}
+
+.file-item-wrap:hover {
+    transform: translateY(-3px);
+}
+
+.file-grid.list-view .file-item {
+    padding-right: 74px;
+}
+
+.item-actions {
+    position: absolute;
+    top: 6px;
+    left: 6px;
+    z-index: 6;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 8px;
+    background: rgba(8, 12, 22, 0.72);
+    color: var(--text-muted);
+    cursor: pointer;
+    opacity: 0.55;
+    transition: opacity 0.15s, color 0.15s, border-color 0.15s, background 0.15s;
+}
+
+.item-actions svg {
+    width: 16px;
+    height: 16px;
+}
+
+.file-item-wrap:hover .item-actions,
+.file-item-wrap:focus-within .item-actions,
+.item-actions:focus-visible {
+    opacity: 1;
+    color: var(--neon-blue);
+    border-color: var(--neon-blue);
+    background: rgba(0, 240, 255, 0.12);
+}
+
+.item-actions:focus-visible {
+    outline: 2px solid var(--neon-blue);
+    outline-offset: 2px;
+}
+
+.file-grid.list-view .item-actions {
+    top: 50%;
+    left: auto;
+    right: 34px;
+    transform: translateY(-50%);
+}
+
+@media (hover: none) {
+    .item-actions {
+        opacity: 1;
+    }
+}
+
+/* Keep touch targets large on hybrid laptops too: any-pointer still reports a
+   coarse pointer when a trackpad/mouse is present. */
+@media (hover: none), (any-pointer: coarse) {
+    .item-actions {
+        width: 34px;
+        height: 34px;
+    }
+    .context-item {
+        min-height: 44px;
+    }
+    /* 34px visual - 2px border + 6px each side = a 44px touch target. */
+    .item-actions::before {
+        content: '';
+        position: absolute;
+        inset: -6px;
+    }
+    .crumb,
+    .crumb-up-btn {
+        min-height: 44px;
+    }
+    .crumb {
+        display: inline-flex;
+        align-items: center;
+    }
+    .file-grid.list-view .item-actions {
+        right: 38px;
+    }
+}
+
+.context-item:focus-visible {
+    outline: 2px solid var(--neon-blue);
+    outline-offset: -2px;
+    background: rgba(0, 240, 255, 0.18);
+    color: #fff;
+}
+
+/* Keep a visible ring on every keyboard-focused control inside a dialog. */
+.modal :is(button, a[href], input, select, textarea, [tabindex]):focus-visible {
+    outline: 2px solid var(--neon-blue) !important;
+    outline-offset: 2px;
 }
 
 .burn-status-badge {

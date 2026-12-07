@@ -43,7 +43,7 @@
     }
     </script>
 
-    <link rel="stylesheet" href="style.css?v=105">
+    <link rel="stylesheet" href="style.css?v=116">
     <link rel="manifest" href="manifest.json?v=2">
     <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png?v=2">
     <link rel="icon" type="image/png" sizes="512x512" href="icon-512.png?v=2">
@@ -319,13 +319,13 @@
                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width: 14px; height: 14px; position: absolute; left: 10px; top: 10px; color: var(--text-muted);"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
                                 <input type="text" id="host-search" placeholder="Search..." class="custom-input search-input" style="padding-left: 32px; width: 150px; font-size: 0.8rem;">
                             </div>
-                            <button id="btn-select-mode-host" class="btn-icon header-btn" title="Toggle Multi-Select Mode">
+                            <button id="btn-select-mode-host" class="btn-icon header-btn" title="Toggle Multi-Select Mode" aria-pressed="false">
                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"></rect><polyline points="9 11 12 14 22 4"></polyline></svg>
                             </button>
-                            <button id="btn-view-toggle-host" class="btn-icon header-btn" title="Toggle List View">
+                            <button id="btn-view-toggle-host" class="btn-icon header-btn" title="Toggle List View" aria-pressed="false">
                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg>
                             </button>
-                            <select id="sort-select-host" class="custom-input" style="padding: 0.3rem; font-size: 0.8rem; background-color: var(--bg-card); color: var(--text-main); border: 1px solid var(--border-color); border-radius: 4px; outline: none;">
+                            <select id="sort-select-host" class="custom-input" aria-label="Sort files" style="padding: 0.3rem; font-size: 0.8rem; background-color: var(--bg-card); color: var(--text-main); border: 1px solid var(--border-color); border-radius: 4px; outline: none;">
                                 <option value="name-asc">Name (A-Z)</option>
                                 <option value="name-desc">Name (Z-A)</option>
                                 <option value="type">Type / Folder</option>
@@ -366,13 +366,13 @@
                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width: 14px; height: 14px; position: absolute; left: 10px; top: 10px; color: var(--text-muted);"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
                                 <input type="text" id="client-search" placeholder="Search..." class="custom-input search-input" style="padding-left: 32px; width: 120px; font-size: 0.8rem;">
                             </div>
-                            <button id="btn-select-mode-client" class="btn-icon header-btn" title="Toggle Multi-Select Mode">
+                            <button id="btn-select-mode-client" class="btn-icon header-btn" title="Toggle Multi-Select Mode" aria-pressed="false">
                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"></rect><polyline points="9 11 12 14 22 4"></polyline></svg>
                             </button>
-                            <button id="btn-view-toggle-client" class="btn-icon header-btn" title="Toggle List View">
+                            <button id="btn-view-toggle-client" class="btn-icon header-btn" title="Toggle List View" aria-pressed="false">
                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg>
                             </button>
-                            <select id="sort-select-client" class="custom-input" style="padding: 0.3rem; font-size: 0.8rem; background-color: var(--bg-card); color: var(--text-main); border: 1px solid var(--border-color); border-radius: 4px; outline: none;">
+                            <select id="sort-select-client" class="custom-input" aria-label="Sort files" style="padding: 0.3rem; font-size: 0.8rem; background-color: var(--bg-card); color: var(--text-main); border: 1px solid var(--border-color); border-radius: 4px; outline: none;">
                                 <option value="name-asc">Name (A-Z)</option>
                                 <option value="name-desc">Name (Z-A)</option>
                                 <option value="type">Type / Folder</option>
@@ -730,7 +730,7 @@
     </div>
     
     <!-- TEXT EDITOR MODAL -->
-    <div id="editor-modal" class="modal hidden">
+    <div id="editor-modal" class="modal hidden" aria-label="File editor">
         <div class="modal-content card" style="max-width: 800px; width: 95%; height: 80vh; display: flex; flex-direction: column;">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; gap: 0.5rem;">
                 <input type="text" id="editor-filename" placeholder="Untitled.txt" class="custom-input" style="width: auto; flex: 1; min-width: 0; margin-right: 0.5rem; border: none; font-size: 1.2rem; background: transparent; padding: 0; text-overflow: ellipsis;">
@@ -2380,12 +2380,12 @@ Scanning active WebRTC peer connection...
     </div>
 
     <!-- SCRIPTS -->
-    <script src="app.js?v=108"></script>
+    <script src="app.js?v=126"></script>
     <script src="plugins.js?v=13"></script>
     <script>
         if ('serviceWorker' in navigator) {
             const registerSW = () => {
-                navigator.serviceWorker.register('./sw.js?v=168').then(reg => {
+                navigator.serviceWorker.register('./sw.js?v=187').then(reg => {
                     reg.update();
                 }).catch(err => {
                     console.log('SW Registration failed: ', err);
