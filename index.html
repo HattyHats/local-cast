@@ -43,7 +43,7 @@
     }
     </script>
 
-    <link rel="stylesheet" href="style.css?v=116">
+    <link rel="stylesheet" href="style.css?v=125">
     <link rel="manifest" href="manifest.json?v=2">
     <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png?v=2">
     <link rel="icon" type="image/png" sizes="512x512" href="icon-512.png?v=2">
@@ -82,7 +82,7 @@
         </div>
 
         <div class="boot-terminal" id="boot-terminal">
-            <div class="boot-line" id="boot-line-init">&gt; INITIALIZING ZERO-KNOWLEDGE MESH...</div>
+            <div class="boot-line" id="boot-line-init">&gt; INITIALIZING ENCRYPTED MESH...</div>
         </div>
 
         <div class="boot-controls">
@@ -105,60 +105,67 @@
                 <span class="badge-version">P2P v3.6</span>
             </div>
             <div class="header-actions">
-                <button id="btn-theme-toggle" class="btn-icon header-btn" title="Themes & Aesthetics">
+                <button id="btn-theme-toggle" class="btn-icon header-btn host-secondary" title="Themes & Aesthetics" data-more-group="APP" data-more-order="210" data-more-label="Appearance">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"></path></svg>
                 </button>
-                <button id="btn-cyberspace" class="btn-icon header-btn hidden" title="Enter 3D Cyberspace">
+                <button id="btn-cyberspace" class="btn-icon header-btn hidden host-secondary" title="Enter 3D Cyberspace" data-more-group="TOOLS" data-more-order="120" data-more-label="CyberSpace">
                     <svg viewBox="0 0 24 24" fill="none" stroke="#ff00ff" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>
                 </button>
-                <button id="btn-airgap" class="btn-icon header-btn" title="Air-Gapped Offline Connect">
+                <button id="btn-airgap" class="btn-icon header-btn host-secondary" title="QR Room Invite" data-more-group="ROOM" data-more-order="10" data-more-label="Room QR">
                     <svg viewBox="0 0 24 24" fill="none" stroke="#39ff14" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><line x1="9" y1="9" x2="15" y2="15"></line><line x1="15" y1="9" x2="9" y2="15"></line></svg>
                 </button>
-                <button id="btn-intercom" class="btn-icon header-btn" title="Live P2P Intercom">
+                <button id="btn-intercom" class="btn-icon header-btn host-secondary" title="Live P2P Intercom" data-more-group="ROOM" data-more-order="40" data-more-label="Intercom">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="23"></line><line x1="8" y1="23" x2="16" y2="23"></line></svg>
                 </button>
-                <button id="btn-privacy-inspector" class="btn-icon header-btn" title="Proof of Privacy & Connection Inspector" style="border-color: var(--neon-green); color: var(--neon-green); box-shadow: 0 0 8px rgba(57, 255, 20, 0.2);">
+                <button id="btn-privacy-inspector" class="btn-icon header-btn host-secondary" title="Proof of Privacy & Connection Inspector" data-more-group="ROOM" data-more-order="20" data-more-label="Connection details" style="border-color: var(--neon-green); color: var(--neon-green); box-shadow: 0 0 8px rgba(57, 255, 20, 0.2);">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
                         <path d="M9 12l2 2 4-4"></path>
                     </svg>
                 </button>
-                <button id="btn-join-room-header" class="join-room-pill" title="Join a Peer Room by Code or Invite Link">
+                <button id="btn-join-room-header" class="join-room-pill" title="Join a Peer Room by Code or Invite Link" aria-label="Join a room">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width: 13px; height: 13px;"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"></path><polyline points="10 17 15 12 10 7"></polyline><line x1="15" y1="12" x2="3" y2="12"></line></svg>
                     <span>JOIN ROOM</span>
                 </button>
-                <button id="btn-info" style="display: flex; align-items: center; gap: 6px; background: rgba(0, 240, 255, 0.1); border: 1px solid var(--neon-blue); border-radius: 20px; padding: 0.35rem 0.85rem; color: var(--neon-blue); font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 1px; cursor: pointer; box-shadow: 0 0 10px rgba(0, 240, 255, 0.2); transition: all 0.2s ease;" title="System Specifications" onmouseover="this.style.background='rgba(0, 240, 255, 0.2)';" onmouseout="this.style.background='rgba(0, 240, 255, 0.1)';">
+                <button id="btn-info" class="host-secondary" data-more-group="APP" data-more-order="220" data-more-label="System specs" style="display: flex; align-items: center; gap: 6px; background: rgba(0, 240, 255, 0.1); border: 1px solid var(--neon-blue); border-radius: 20px; padding: 0.35rem 0.85rem; color: var(--neon-blue); font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 1px; cursor: pointer; box-shadow: 0 0 10px rgba(0, 240, 255, 0.2); transition: all 0.2s ease;" title="System Specifications" onmouseover="this.style.background='rgba(0, 240, 255, 0.2)';" onmouseout="this.style.background='rgba(0, 240, 255, 0.1)';">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width: 14px; height: 14px;"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
                     <span>SYS_SPECS</span>
                 </button>
 
-                <button id="btn-screenshare-header" class="btn-icon header-btn" title="Live P2P Screen Share" style="border-color: var(--neon-purple); color: var(--neon-purple);">
+                <button id="btn-screenshare-header" class="btn-icon header-btn host-secondary" title="Live P2P Screen Share" data-more-group="TOOLS" data-more-order="110" data-more-label="Screen share" style="border-color: var(--neon-purple); color: var(--neon-purple);">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg>
                 </button>
-                <button id="btn-scratchpad-header" class="btn-icon header-btn hidden" title="QuickPad" style="border-color: var(--neon-purple); color: var(--neon-purple);">
+                <button id="btn-scratchpad-header" class="btn-icon header-btn hidden host-secondary" title="QuickPad" data-more-group="TOOLS" data-more-order="115" data-more-label="QuickPad" style="border-color: var(--neon-purple); color: var(--neon-purple);">
                     <svg viewBox="0 0 24 24" fill="none" stroke="var(--neon-purple)" stroke-width="2"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>
                 </button>
-                <button id="btn-whiteboard-header" class="btn-icon header-btn hidden" title="Collaborative Whiteboard" style="border-color: #fcee0a; color: #fcee0a;">
+                <button id="btn-whiteboard-header" class="btn-icon header-btn hidden host-secondary" title="Collaborative Whiteboard" data-more-group="TOOLS" data-more-order="118" data-more-label="Whiteboard" style="border-color: #fcee0a; color: #fcee0a;">
                     <svg viewBox="0 0 24 24" fill="none" stroke="#fcee0a" stroke-width="2"><path d="M3 3v18h18"></path><path d="M18.7 8l-5.1 5.2-2.8-2.7L7 14.3"></path></svg>
                 </button>
-                <button id="btn-cyberboard-header" class="btn-icon header-btn hidden" title="CyberBoard (Kanban & Data Tables)" style="border-color: #00ff88; color: #00ff88;">
+                <button id="btn-cyberboard-header" class="btn-icon header-btn hidden host-secondary" title="CyberBoard (Kanban & Data Tables)" data-more-group="TOOLS" data-more-order="130" data-more-label="CyberBoard" style="border-color: #00ff88; color: #00ff88;">
                     <svg viewBox="0 0 24 24" fill="none" stroke="#00ff88" stroke-width="2"><rect x="3" y="3" width="7" height="18" rx="1"></rect><rect x="14" y="3" width="7" height="11" rx="1"></rect></svg>
                 </button>
-                <button id="btn-chat-toggle" class="btn-icon header-btn" title="Open Mesh Chat" style="position: relative;">
+                <button id="btn-chat-toggle" class="btn-icon header-btn host-secondary" title="Open Mesh Chat" data-more-group="ROOM" data-more-order="30" data-more-label="Mesh chat" data-more-unread-source="chat-badge" style="position: relative;">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
                     <div id="chat-badge" class="chat-badge hidden"></div>
                 </button>
-                <button id="btn-lock" class="btn-icon header-btn hidden" title="Set Session Lock">
+                <button id="btn-lock" class="btn-icon header-btn hidden host-secondary" title="Set Session Lock" data-more-group="ROOM" data-more-order="50" data-more-label="Session lock" data-more-locked-icon=".icon-locked">
                     <svg class="icon-unlocked" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 9.9-1"></path></svg>
                     <svg class="icon-locked hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
                 </button>
-                <div id="e2ee-badge" class="e2ee-indicator hidden" title="End-to-End Ephemeral Encrypted (ECDH P-256 + AES-GCM)">
+                <div id="e2ee-badge" class="e2ee-indicator hidden host-secondary" title="End-to-End Ephemeral Encrypted (ECDH P-256 + AES-GCM)">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width: 12px; height: 12px;"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
                     <span>E2EE LOCKED</span>
                 </div>
                 <div class="status-indicator" id="status-indicator">
                     <span class="status-dot offline"></span>
                     <span class="status-text">OFFLINE</span>
+                </div>
+                <div class="host-more-wrap" id="host-more-wrap">
+                    <button type="button" id="btn-host-more" class="btn-icon header-btn host-more-btn" title="More host actions" aria-label="More host actions" aria-haspopup="menu" aria-expanded="false" aria-controls="host-more-menu">
+                        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"></circle><circle cx="12" cy="12" r="1.8"></circle><circle cx="19" cy="12" r="1.8"></circle></svg>
+                        <span id="host-more-unread" class="host-more-unread hidden" aria-hidden="true"></span>
+                    </button>
+                    <div id="host-more-menu" class="host-more-menu hidden" role="menu" aria-label="More host actions"></div>
                 </div>
             </div>
         </header>
@@ -193,6 +200,10 @@
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
                             <span>Upload Folder</span>
                         </button>
+                        <button id="btn-mount-native" class="custom-btn action-btn" style="border-color: var(--neon-blue); color: var(--neon-blue);" title="Mount a local folder as an encrypted Native Vault">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path><rect x="10" y="11" width="8" height="6" rx="1"></rect><path d="M12 11V9a2 2 0 0 1 4 0v2"></path></svg>
+                            <span>Mount Native</span>
+                        </button>
                         <button id="btn-live-scratchpad" class="custom-btn action-btn" style="border-color: var(--neon-purple); color: var(--neon-purple);">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>
                             <span>QuickPad</span>
@@ -225,7 +236,7 @@
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
                             <span>Load .lcroom</span>
                         </button>
-                        <button id="btn-burn" class="custom-btn action-btn" style="grid-column: span 2; justify-content: center; background-color: var(--neon-red); color: #fff; font-weight: bold; border: none; text-shadow: none;">
+                        <button id="btn-burn" class="custom-btn action-btn action-btn-burn">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
                             <span>Burn Server</span>
                         </button>
@@ -278,7 +289,7 @@
 
                 <!-- AFFIZY AD UNIT (Host Sidebar) -->
                 <div class="card ad-card" id="host-sidebar-ad" style="padding: 0.35rem; text-align: center; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center;">
-                    <script src="https://affizy.network/delivery.js"></script>
+                    <script src="https://affizy.network/delivery.js" async></script>
                     <div class="affizy-ad" data-zone="1140"></div>
                 </div>
 
@@ -431,7 +442,6 @@
             <!-- GUEST AD BANNERS (Client View) -->
             <div class="client-ads-container" id="client-ads-container">
                 <div class="card ad-card" id="client-sidebar-ad" style="padding: 0.35rem; text-align: center; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center;">
-                    <script src="https://affizy.network/delivery.js"></script>
                     <div class="affizy-ad" data-zone="1140"></div>
                 </div>
                 <div class="card ad-card" id="client-hatty-news-ad" style="padding: 0.32rem; text-align: center; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center;">
@@ -439,6 +449,57 @@
                         <img src="hatty-news-banner-970x250.gif" alt="Hatty's News — Crypto news, ranked by wire consensus" class="hatty-news-banner-img" />
                     </a>
                 </div>
+            </div>
+        </main>
+
+        <!-- GUEST VIEW (disconnected) -->
+        <main id="guest-view" class="view hidden" aria-labelledby="guest-join-title">
+            <div class="guest-shell">
+                <section class="guest-card">
+                    <div class="guest-card-head">
+                        <div>
+                            <p class="guest-kicker">GUEST ACCESS</p>
+                            <div class="guest-access-icon" aria-hidden="true">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"></path><polyline points="10 17 15 12 10 7"></polyline><line x1="15" y1="12" x2="3" y2="12"></line></svg>
+                            </div>
+                        </div>
+                        <span class="guest-state" role="status"><span class="guest-state-dot" aria-hidden="true"></span><span id="guest-state-text">NOT CONNECTED</span></span>
+                    </div>
+                    <h1 id="guest-join-title">Join a room</h1>
+                    <p class="guest-intro">Enter the room code from your host or paste the invite link. Your browser connects directly to the host.</p>
+                    <form id="guest-join-form" class="guest-room-form">
+                        <label class="guest-visually-hidden" for="guest-room-input">Room code or invite link</label>
+                        <input id="guest-room-input" class="custom-input" type="text" placeholder="Room code, e.g. HATTY-7" autocomplete="off" spellcheck="false">
+                        <button type="submit" class="custom-btn guest-join-btn">Join room</button>
+                    </form>
+                    <button type="button" id="btn-guest-scan" class="guest-scan-btn">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect><path d="M14 14h3v3h-3zM18 18h3v3h-3z"></path></svg>
+                        <span>Scan a QR code instead</span>
+                    </button>
+                    <div class="guest-trust">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><path d="M9 12l2 2 4-4"></path></svg>
+                        <span>End-to-end encrypted · No cloud storage</span>
+                    </div>
+                </section>
+                <aside class="guest-side" aria-label="Guest information">
+                    <section class="guest-side-card">
+                        <h2>IN THE ROOM</h2>
+                        <ul class="guest-feature-list">
+                            <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg><span>Browse and download shared files</span></li>
+                            <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg><span>Chat with the host and other guests</span></li>
+                            <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg><span>Watch screen shares and videos</span></li>
+                            <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg><span>Join boards, notes and other tools</span></li>
+                        </ul>
+                    </section>
+                    <section class="guest-side-card">
+                        <h2>HOW IT WORKS</h2>
+                        <ol class="guest-steps">
+                            <li><span class="guest-step-num">01</span><span>Ask the host for the room code.</span></li>
+                            <li><span class="guest-step-num">02</span><span>Enter it and connect.</span></li>
+                            <li><span class="guest-step-num">03</span><span>Open the files the host shares.</span></li>
+                        </ol>
+                    </section>
+                </aside>
             </div>
         </main>
 
@@ -829,7 +890,7 @@
                     </div>
                     <div>
                         <h2 class="neon-green" style="margin: 0; font-size: 1.1rem; letter-spacing: 1.5px; font-family: var(--font-mono);">PROOF OF PRIVACY</h2>
-                        <div style="font-size: 0.72rem; color: var(--text-muted); font-family: var(--font-mono); margin-top: 2px;">ZERO-KNOWLEDGE CONNECTION INSPECTOR</div>
+                        <div style="font-size: 0.72rem; color: var(--text-muted); font-family: var(--font-mono); margin-top: 2px;">ENCRYPTED CONNECTION INSPECTOR</div>
                     </div>
                 </div>
                 <button id="btn-close-privacy" class="btn-icon" style="color: var(--text-muted); border-color: rgba(255,255,255,0.15);" title="Close Inspector">✕</button>
@@ -881,22 +942,28 @@
             <div style="margin-bottom: 1.25rem; background: rgba(0, 240, 255, 0.04); border: 1px solid rgba(0, 240, 255, 0.2); border-radius: 8px; padding: 0.85rem;">
                 <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.4rem;">
                     <div style="font-family: var(--font-mono); font-size: 0.78rem; color: var(--neon-blue); letter-spacing: 1px; text-transform: uppercase;">
-                        🔐 Session Emoji / Safety Fingerprint
+                        🔐 Peer Safety Fingerprint
                     </div>
                     <button id="btn-copy-safety-hash" class="custom-btn" style="font-size: 0.65rem; padding: 0.25rem 0.55rem; border-color: rgba(0,240,255,0.4); color: var(--neon-blue); background: transparent; cursor: pointer;" title="Copy fingerprint to clipboard">
                         COPY FINGERPRINT
                     </button>
                 </div>
                 <div style="font-size: 0.75rem; color: var(--text-muted); line-height: 1.4; margin-bottom: 0.65rem;">
-                    Both peers derive identical safety emojis from their active connection keys. Compare these emojis with your peer to visually verify that no man-in-the-middle exists:
+                    Derived from both peers' ECDH P-256 public keys. Compare this phrase with the selected peer <strong>out-of-band</strong> (in person, on a call, or over another channel). A match means no man-in-the-middle; a mismatch means stop and reconnect.
                 </div>
+                <div style="font-size: 0.72rem; color: var(--neon-yellow); line-height: 1.4; margin-bottom: 0.65rem;">
+                    Direct host↔guest transfers and whispers are end-to-end encrypted. Guest↔guest whispers and relayed swarm chunks pass through the host, which decrypts and re-encrypts each leg, so the host can read that relayed content.
+                </div>
+                <select id="privacy-fingerprint-peer" class="custom-input" aria-label="Select peer for safety fingerprint" style="width: 100%; margin-bottom: 0.6rem; font-size: 0.75rem; padding: 0.35rem;">
+                    <option value="">NO PEER CONNECTED</option>
+                </select>
                 <div style="display: flex; align-items: center; justify-content: center; gap: 1rem; background: rgba(0, 0, 0, 0.5); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 8px; padding: 0.75rem 1rem; flex-wrap: wrap;">
                     <div id="privacy-emoji-fingerprint" style="font-size: 2rem; letter-spacing: 6px; filter: drop-shadow(0 0 8px rgba(0, 240, 255, 0.4));">
-                        🛡️ ⚡ 🛰️ 💎
+                        ⏳ ⏳ ⏳ ⏳
                     </div>
                     <div style="border-left: 1px solid rgba(255,255,255,0.15); padding-left: 0.85rem; text-align: left;">
                         <div style="font-size: 0.62rem; color: var(--text-muted); font-family: var(--font-mono);">VERIFICATION HASH</div>
-                        <div id="privacy-hex-fingerprint" style="font-family: var(--font-mono); font-size: 0.82rem; color: var(--neon-blue); font-weight: bold; letter-spacing: 1px;">#A4F1-79C0</div>
+                        <div id="privacy-hex-fingerprint" style="font-family: var(--font-mono); font-size: 0.82rem; color: var(--neon-blue); font-weight: bold; letter-spacing: 1px; overflow-wrap: anywhere;">KEY PENDING</div>
                     </div>
                 </div>
             </div>
@@ -933,7 +1000,7 @@
                         <div>
                             <div style="font-family: var(--font-mono); font-size: 0.78rem; font-weight: bold; color: #fff;">Local Assembly (FileReader API & In-Memory Blobs)</div>
                             <div style="font-size: 0.73rem; color: var(--text-muted); line-height: 1.35; margin-top: 2px;">
-                                Files are sliced into 32 KB pieces directly from disk by your browser, streamed across the direct pipe, and reassembled in recipient RAM. Nothing is ever stored or saved on any cloud or disk server.
+                                Files are sliced into 60 KB pieces directly from disk by your browser, streamed across the direct pipe, and reassembled in recipient RAM. Nothing is ever stored or saved on any cloud or disk server.
                             </div>
                         </div>
                     </div>
@@ -961,11 +1028,11 @@ Scanning active WebRTC peer connection...
         <div class="modal-content card" style="max-width: 680px; width: 92%;">
             <h2 class="neon-blue" style="letter-spacing: 2px;">LOCAL-CAST // SYSTEM SPECS</h2>
             <div style="color: var(--text-muted); font-size: 0.95rem; margin-top: 1rem; line-height: 1.6; max-height: 65vh; height: auto; overflow-y: auto; padding-right: 12px; text-align: left;">
-                <p>Welcome to <strong>Local-Cast</strong>, a decentralized, browser-native operating system designed for zero-knowledge file distribution, swarm torrents, multi-sig secure storage, spatial cyberspace telemetry, and private peer-to-peer communication.</p>
+                <p>Welcome to <strong>Local-Cast</strong>, a decentralized, browser-native operating system designed for encrypted file distribution, swarm torrents, multi-sig secure storage, spatial cyberspace telemetry, and private peer-to-peer communication.</p>
                 
                 <h3 style="color: #fff; margin-top: 1.2rem; font-family: var(--font-mono); letter-spacing: 1px; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 4px;">⚡ Decentralized Swarm Torrents</h3>
                 <ul style="margin-left: 1rem; padding-left: 1rem; margin-top: 0.5rem;">
-                    <li style="margin-bottom: 0.8rem;"><strong class="neon-green">P2P BitTorrent-Style Chunk Mesh:</strong> Files are split into high-throughput 32 KB pieces and seeded across all peers. Guests download pieces concurrently from the Host and other Guests simultaneously (up to 8 parallel streams) with automatic RAM Seeder caching and Host bitfield relay.</li>
+                    <li style="margin-bottom: 0.8rem;"><strong class="neon-green">P2P BitTorrent-Style Chunk Mesh:</strong> Files are split into high-throughput 60 KB pieces and seeded across all peers. Guests download pieces concurrently from the Host and other Guests simultaneously (up to 12 parallel streams) with automatic RAM Seeder caching and Host bitfield relay.</li>
                     <li style="margin-bottom: 0.8rem;"><strong class="neon-blue">Live Bitfield Chunk Matrix:</strong> An interactive real-time visual matrix displays the state of every chunk (pending, downloading, cached) during transfers with live ETA and active source counters.</li>
                     <li style="margin-bottom: 0.8rem;"><strong class="neon-purple">Resumable IndexedDB Cache:</strong> Chunks are saved locally to browser storage. If a connection drops, downloads resume from the last received chunk without restarting.</li>
                 </ul>
@@ -974,7 +1041,7 @@ Scanning active WebRTC peer connection...
                 <ul style="margin-left: 1rem; padding-left: 1rem; margin-top: 0.5rem;">
                     <li style="margin-bottom: 0.8rem;"><strong class="neon-red">Consensus Voting Protocol:</strong> Classified folders can be armed as Nuclear Vaults. Unlocking requires dynamic cryptographic authorization and a live peer quorum (1 vote for 2-peer rooms; host-configured threshold for larger swarms).</li>
                     <li style="margin-bottom: 0.8rem;"><strong class="neon-yellow">60-Second Security Countdown:</strong> Authorization requests broadcast an alert with an auto-expiring 60s timer and automatic session re-arming when unlocked folders are closed or modified.</li>
-                    <li style="margin-bottom: 0.8rem;"><strong class="neon-green">Biometric Hardware Unlock (WebAuthn):</strong> Authenticate password-protected folders and vaults using Touch ID, Face ID, Windows Hello, or FIDO2 hardware passkeys via the Web Authentication API, eliminating repetitive password entry while maintaining zero-knowledge security.</li>
+                    <li style="margin-bottom: 0.8rem;"><strong class="neon-green">Biometric Hardware Unlock (WebAuthn):</strong> Use Touch ID, Face ID, Windows Hello, or a FIDO2 key as a local convenience gate for password-protected folders and vaults. The password stays on this device; biometrics are convenience, not protection from a same-origin script compromise.</li>
                 </ul>
 
                 <h3 style="color: #fff; margin-top: 1.2rem; font-family: var(--font-mono); letter-spacing: 1px; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 4px;">🗂️ Multi-File Selection & Batch Operations</h3>
@@ -996,18 +1063,18 @@ Scanning active WebRTC peer connection...
                     <li style="margin-bottom: 0.8rem;"><strong class="neon-red">Burn Protocol (Zero-Trace Shredding):</strong> Mark files for self-destruction. Once downloaded by a recipient, the file is automatically shredded from memory and the host mesh with a digital burn animation.</li>
                     <li style="margin-bottom: 0.8rem;"><strong class="neon-purple">Dead Drops (Invisible Folders):</strong> Conceal folders from guest view. Reveal them exclusively in the Host terminal with <code style="background: #222; padding: 2px 4px; border-radius: 4px; color: var(--neon-purple);">/deaddrop</code>.</li>
                     <li style="margin-bottom: 0.8rem;"><strong style="color: #ff00ff;">Honey-Pot Traps:</strong> Decoy folders with intrusion tripwires. Guests attempting unauthorized access trigger silent strike logs. After 3 strikes, their connection is severed and their browser UI is locked down.</li>
-                    <li style="margin-bottom: 0.8rem;"><strong class="neon-red">Emergency Burn Notice:</strong> The "Destroy Network" button instantly obliterates all WebRTC channels, wipes cryptographic keys from RAM, and purges IndexedDB storage with zero forensic trace.</li>
+                    <li style="margin-bottom: 0.8rem;"><strong class="neon-red">Emergency Burn Notice:</strong> The "Burn Server" button instantly obliterates all WebRTC channels, wipes cryptographic keys from RAM, and purges IndexedDB storage with zero forensic trace.</li>
                 </ul>
 
                 <h3 style="color: #fff; margin-top: 1.2rem; font-family: var(--font-mono); letter-spacing: 1px; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 4px;">🕹️ Arcade, Media, Code Sandbox & Collaboration</h3>
                 <ul style="margin-left: 1rem; padding-left: 1rem; margin-top: 0.5rem;">
                     <li style="margin-bottom: 0.8rem;"><strong class="neon-green">P2P Collaborative CyberBoard (Kanban &amp; Data Tables):</strong> Real-time synchronized Kanban board (<em>To Do</em>, <em>In Progress</em>, <em>Review</em>, <em>Done</em>) and Spreadsheet Table view with priorities, assignees, tags, instant search, JSON/CSV import &amp; export, desktop drag-and-drop, touch-friendly mobile column controls, and Host Access Control.</li>
-                    <li style="margin-bottom: 0.8rem;"><strong style="color: var(--neon-purple);">QuickPad + Live Code Execution Sandbox:</strong> Serverless collaborative code &amp; Markdown suite with an integrated <strong>JS Web Worker &amp; Python (Pyodide WASM)</strong> execution engine (<kbd>Ctrl+Enter</kbd> or <code style="background: #222; padding: 2px 4px; border-radius: 4px; color: var(--neon-green);">run &lt;file&gt;</code> in CLI) and optional P2P console output broadcasting.</li>
+                    <li style="margin-bottom: 0.8rem;"><strong style="color: var(--neon-purple);">QuickPad + Live Code Execution Sandbox:</strong> Serverless collaborative code &amp; Markdown suite with an integrated <strong>sandboxed opaque-origin JS &amp; Python (Pyodide WASM)</strong> execution engine (<kbd>Ctrl+Enter</kbd> or <code style="background: #222; padding: 2px 4px; border-radius: 4px; color: var(--neon-green);">run &lt;file&gt;</code> in CLI) and optional P2P console output broadcasting.</li>
                     <li style="margin-bottom: 0.8rem;"><strong style="color: #ff007f;">P2P Watch Party Theater:</strong> Right-click any video or audio file to launch a synchronized theater session across the swarm with sub-second play/pause/seek/rate sync and floating real-time emoji reactions.</li>
                     <li style="margin-bottom: 0.8rem;"><strong style="color: var(--neon-pink);">P2P Multiplayer Arcade:</strong> Real-time 60 FPS <strong style="color: #39ff14;">Cyber-Pong</strong>, <strong style="color: var(--neon-blue);">Holo-Chess</strong> (chess.js with FEN network synchronization), and classic <strong style="color: var(--neon-pink);">Neon-Tac-Toe</strong>.</li>
-                    <li style="margin-bottom: 0.8rem;"><strong class="neon-yellow">NES Retro Gaming:</strong> 8-bit ROM emulator with delta-time canvas streaming to all guests at 60 FPS over WebRTC.</li>
-                    <li style="margin-bottom: 0.8rem;"><strong class="neon-blue">Radar, Whisper & Voice Calls:</strong> 2D proximity radar with latency tracking, 1-on-1 encrypted Whisper channels, and serverless P2P audio voice calls.</li>
-                    <li style="margin-bottom: 0.8rem;"><strong style="color: var(--neon-pink);">Low-Latency P2P Screen Sharing:</strong> Stream desktop, application window, or browser tab at 60 FPS over direct WebRTC media channels with optional system audio, Picture-in-Picture (PiP), and full-screen viewer with zero intermediate servers.</li>
+                    <li style="margin-bottom: 0.8rem;"><strong class="neon-yellow">NES Retro Gaming:</strong> 8-bit ROM emulator with 60 FPS local emulation and 30 FPS canvas streaming to all guests over WebRTC.</li>
+                    <li style="margin-bottom: 0.8rem;"><strong class="neon-blue">Radar, Whisper & Voice Calls:</strong> 2D proximity radar with latency tracking, 1-on-1 Whisper channels encrypted per leg (guest↔guest whispers relayed through the host are visible to that host), and serverless P2P audio voice calls.</li>
+                    <li style="margin-bottom: 0.8rem;"><strong style="color: var(--neon-pink);">Low-Latency P2P Screen Sharing:</strong> Stream desktop, application window, or browser tab at up to 1080p30 over direct WebRTC media channels with optional system audio, Picture-in-Picture (PiP), and full-screen viewer with zero intermediate servers.</li>
                     <li style="margin-bottom: 0.8rem;"><strong style="color: #00f0ff;">Swarm Jukebox:</strong> Synchronized room-wide audio streaming of MP3/WAV tracks broadcast directly across the mesh.</li>
                     <li style="margin-bottom: 0.8rem;"><strong style="color: #fcee0a;">Collaborative Whiteboard (Infinite Canvas):</strong> Real-time shared canvas with multi-user vector drawing, smooth Zoom (25% to 500%) & Pan navigation, drag-and-drop & clipboard image stamping, real-time laser pointer with solid peer nameplates, inline text typing, undo/redo history, and granular Host Access Control.</li>
                 </ul>
@@ -1017,14 +1084,14 @@ Scanning active WebRTC peer connection...
                     <li style="margin-bottom: 0.8rem;"><strong class="neon-blue">Vanity Room Codes &amp; Join Modal:</strong> Set a custom short Room Code inside the Share modal or click <strong>JOIN ROOM</strong> in the header to connect by typing a short code or invite link.</li>
                     <li style="margin-bottom: 0.8rem;"><strong class="neon-green">Encrypted <code>.lcroom</code> Snapshots &amp; Live Activity Feed:</strong> Export and restore your entire VFS workspace, QuickPad notes, and CyberBoard cards as an optional AES-GCM encrypted <code>.lcroom</code> bundle, track events in the Telemetry Activity Feed, and preview PDFs inline.</li>
                     <li style="margin-bottom: 0.8rem;"><strong class="neon-green">Native OS Share Target:</strong> Install Local-Cast as a PWA on iOS/Android. Share files directly from your mobile camera roll or file explorer into Local-Cast via the native OS share sheet.</li>
-                    <li style="margin-bottom: 0.8rem;"><strong class="neon-blue">Air-Gap Offline Handshake:</strong> Fully operational without an internet connection. Devices connect over local Wi-Fi or ad-hoc hotspot using a cryptographic QR code handshake.</li>
+                    <li style="margin-bottom: 0.8rem;"><strong class="neon-blue">QR Room Invite:</strong> Generate a QR code for a room and scan it on another device to join. The initial handshake uses the PeerJS signaling broker, so internet access is required; file traffic then goes directly peer-to-peer.</li>
                     <li style="margin-bottom: 0.8rem;"><strong class="neon-yellow">Zero Tap-Delay Touch UI:</strong> 3-column responsive mobile file grid, momentum scrolling, and viewport-safe dialogs optimized for phones and tablets.</li>
                 </ul>
 
                 <h3 style="color: #fff; margin-top: 1.5rem; font-family: var(--font-mono); letter-spacing: 1px; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 4px;">Security & Privacy Transparency</h3>
-                <p style="margin-bottom: 0.8rem;"><strong>Is the connection secure?</strong><br>Yes. Local-Cast enforces <strong>Zero-Knowledge End-to-End Encryption (E2EE)</strong> using hardware-accelerated WebCrypto Elliptic Curve Diffie-Hellman (ECDH P-256) and AES-GCM-256. Cryptographic session keys are ephemeral and generated exclusively in volatile browser RAM. Neither intermediate signaling brokers, Cloudflare, ISPs, nor eavesdroppers can read, inspect, or intercept your files, chat, or voice streams.</p>
+                <p style="margin-bottom: 0.8rem;"><strong>Is the connection secure?</strong><br>Yes. File chunks and whispers are encrypted in the browser with <strong>AES-GCM-256</strong> using per-peer keys derived over <strong>ECDH P-256</strong> before transmission; the session keys are ephemeral and live only in volatile browser RAM. Screen and voice media use WebRTC's SRTP/DTLS transport encryption. Neither intermediate signaling brokers, Cloudflare, ISPs, nor eavesdroppers can read your direct file transfers or whispers. Guest↔guest whispers and relayed swarm chunks pass through the host, which decrypts and re-encrypts each leg, so the host can read that relayed content. The privacy inspector's safety phrase is derived from both peers' ECDH public keys — compare it out-of-band to rule out a man-in-the-middle.</p>
                 <p style="margin-bottom: 0.8rem;"><strong>Can this be used with strangers?</strong><br>Yes, but keep in mind the difference between <strong>Content Privacy</strong> and <strong>Network Anonymity</strong>:<br>
-                • <strong>Content is 100% Zero-Knowledge:</strong> Strangers cannot see your files without permission, cannot decrypt locked folders or hidden dead drops, and cannot snoop on your transfers.<br>
+                • <strong>Content is encrypted and permissioned:</strong> Strangers cannot see your files without permission, cannot decrypt locked folders or hidden dead drops, and cannot snoop on direct transfers. Guest↔guest whispers relayed through the host are visible to that host.<br>
                 • <strong>Network Layer is NOT IP-Anonymous:</strong> Because WebRTC creates direct, decentralized device-to-device connections (without centralized proxy relays storing or routing your data), browsers must directly exchange network packets. Any peer you directly connect with can see your public IP address using standard networking tools, exactly like BitTorrent or direct VoIP calls. If you require complete IP address masking when connecting with strangers, use a <strong>VPN</strong> before joining.</p>
                 
                 <p style="margin-top: 1.5rem; font-style: italic;">To invite guests, they just need to scan your QR code or navigate to the connection URL. Stay secure.</p>
@@ -1088,7 +1155,7 @@ Scanning active WebRTC peer connection...
                 </div>
 
                 <div id="profile-suggested-name" style="font-size: 1.25rem; font-weight: 700; color: #fff; font-family: var(--font-mono); letter-spacing: 0.5px;">Neon Fox</div>
-                <div style="font-size: 0.72rem; color: var(--neon-green); margin-top: 2px; font-family: var(--font-mono);">● ZERO-KNOWLEDGE READY</div>
+                <div style="font-size: 0.72rem; color: var(--neon-green); margin-top: 2px; font-family: var(--font-mono);">● E2EE READY</div>
             </div>
 
             <!-- ONE-CLICK JOIN BUTTON -->
@@ -1136,7 +1203,7 @@ Scanning active WebRTC peer connection...
                         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="var(--neon-purple)" stroke-width="2"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>
                         <span>QUICKPAD</span>
                     </h2>
-                    <span id="sp-status-badge" style="font-size: 0.72rem; padding: 2px 8px; border-radius: 12px; font-family: var(--font-mono); background: rgba(176, 38, 255, 0.15); color: var(--neon-purple); border: 1px solid rgba(176, 38, 255, 0.35);" title="Zero-Knowledge Local P2P AES-256 E2EE">🔒 100% P2P ENCRYPTED</span>
+                    <span id="sp-status-badge" style="font-size: 0.72rem; padding: 2px 8px; border-radius: 12px; font-family: var(--font-mono); background: rgba(176, 38, 255, 0.15); color: var(--neon-purple); border: 1px solid rgba(176, 38, 255, 0.35);" title="Local P2P AES-256 E2EE">🔒 100% P2P ENCRYPTED</span>
                 </div>
                 <div style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
                     <!-- Live Code Runner Button -->
@@ -1275,7 +1342,7 @@ Scanning active WebRTC peer connection...
         <div id="cli-output" style="flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.85rem; padding-right: 0.5rem; margin-bottom: 0.5rem; white-space: pre-wrap;"></div>
         <div style="display: flex; align-items: center;">
             <span style="color: var(--neon-blue); margin-right: 0.5rem;">root@local-cast:~#</span>
-            <input type="text" id="cli-input" style="flex: 1; background: transparent; border: none; color: #39ff14; font-family: var(--font-mono); font-size: 0.9rem; outline: none;" autocomplete="off" spellcheck="false" autofocus>
+            <input type="text" id="cli-input" style="flex: 1; background: transparent; border: none; color: #39ff14; font-family: var(--font-mono); font-size: 0.9rem; outline: none;" autocomplete="off" spellcheck="false">
         </div>
     </div>
 
@@ -1696,7 +1763,8 @@ Scanning active WebRTC peer connection...
                     <button id="btn-end-call" class="custom-btn" style="background: rgba(255,0,0,0.15); border-color: var(--neon-red); color: var(--neon-red); padding: 0.22rem 0.55rem; font-size: 0.72rem; font-family: var(--font-mono); font-weight: 700;">END CALL</button>
                 </div>
             </div>
-            <div id="whisper-messages" style="height: 300px; overflow-y: auto; background: #000; border: 1px solid var(--border-color); border-radius: 8px; padding: 1rem; margin-bottom: 1rem; display: flex; flex-direction: column; gap: 0.5rem; font-family: var(--font-mono); font-size: 0.85rem;"></div>
+            <div id="whisper-messages" style="height: 300px; overflow-y: auto; background: #000; border: 1px solid var(--border-color); border-radius: 8px; padding: 1rem; margin-bottom: 0.6rem; display: flex; flex-direction: column; gap: 0.5rem; font-family: var(--font-mono); font-size: 0.85rem;"></div>
+            <div style="font-size: 0.7rem; color: var(--neon-yellow); line-height: 1.35; margin-bottom: 0.65rem;">Encrypted per leg. Guest↔guest whispers relay through the host, which can read them.</div>
             <form id="whisper-form" style="display: flex; gap: 0.5rem;">
                 <input type="text" id="whisper-input" class="custom-input" placeholder="Encrypting message..." style="flex: 1;" autocomplete="off" />
                 <button type="submit" class="custom-btn" style="width: auto; background: transparent; border-color: var(--neon-pink); color: var(--neon-pink);">SEND</button>
@@ -1856,11 +1924,16 @@ Scanning active WebRTC peer connection...
 
     <!-- MAGIC LINK MODAL -->
     <div id="magic-link-modal" class="modal hidden" style="z-index: 10000;">
-        <div class="modal-content card" style="text-align: center; max-width: 500px;">
+        <div class="modal-content card" style="text-align: center; max-width: 500px; position: relative;">
+            <button id="btn-close-magic" class="btn-icon btn-close-modal" style="position: absolute; top: 0.75rem; right: 0.75rem;" title="Close">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+            </button>
             <svg viewBox="0 0 24 24" fill="none" stroke="var(--neon-blue)" stroke-width="2" style="width: 48px; height: 48px; margin-bottom: 1rem;"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg>
             <h2 class="neon-blue" style="margin-bottom: 1rem;">SECURE MAGIC LINK</h2>
             <p style="color: var(--text-main); font-size: 1rem; margin-bottom: 0.5rem;" id="magic-filename">Connecting to peer...</p>
-            <p style="color: var(--text-muted); font-size: 0.9rem; margin-bottom: 2rem;" id="magic-status">Establishing encrypted WebRTC channel...</p>
+            <p style="color: var(--text-muted); font-size: 0.9rem; margin-bottom: 0.5rem;" id="magic-status">Establishing encrypted WebRTC channel...</p>
+            <p style="color: var(--neon-blue); font-size: 0.72rem; font-family: var(--font-mono); margin-bottom: 0.35rem; overflow-wrap: anywhere;" id="magic-safety-fingerprint">Safety fingerprint: KEY PENDING</p>
+            <p style="color: var(--text-muted); font-size: 0.68rem; margin-bottom: 1rem;">Compare this phrase with the host out-of-band. A match rules out a man-in-the-middle.</p>
             <div id="magic-progress-bar" style="width: 100%; height: 10px; background: #1a1a1a; border-radius: 5px; overflow: hidden; margin-bottom: 1rem; border: 1px solid var(--border-color);">
                 <div id="magic-progress-fill" style="height: 100%; width: 0%; background: var(--neon-blue); transition: width 0.2s;"></div>
             </div>
@@ -1873,7 +1946,7 @@ Scanning active WebRTC peer connection...
         <div class="modal-content card" style="max-width: 350px; padding: 1.5rem; text-align: left; background: var(--bg-card); border: 1px solid var(--border-color);">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
                 <h3 style="color: var(--neon-blue); margin: 0; font-size: 1.1rem; display: flex; align-items: center; gap: 0.5rem;">
-                    <div id="radar-guest-avatar" style="width: 32px; height: 32px; border-radius: 50%; background-size: cover; background-position: center; border: 2px solid var(--neon-blue); display: none;"></div>
+                    <span id="radar-guest-avatar" style="width: 32px; height: 32px; border-radius: 50%; background-size: cover; background-position: center; border: 2px solid var(--neon-blue); display: none;"></span>
                     <span id="radar-guest-dot" style="width: 10px; height: 10px; border-radius: 50%; background: var(--neon-blue);"></span>
                     <span id="radar-guest-name">Guest Name</span>
                 </h3>
@@ -2164,11 +2237,11 @@ Scanning active WebRTC peer connection...
         </div>
     </div>
 
-    <!-- AIR-GAP OFFLINE MODAL -->
+    <!-- QR ROOM INVITE MODAL -->
     <div id="airgap-modal" class="modal hidden" style="z-index: 10010;">
         <div class="glass-panel" style="width: 400px; padding: 2rem; display: flex; flex-direction: column; align-items: center; border-color: #39ff14;">
-            <h2 style="color: #39ff14; letter-spacing: 2px;">AIR-GAP CONNECT</h2>
-            <p style="color: var(--text-muted); font-size: 0.9rem; text-align: center; margin-bottom: 1rem;">Exchange connection info via QR without any network.</p>
+            <h2 style="color: #39ff14; letter-spacing: 2px;">QR ROOM INVITE</h2>
+            <p style="color: var(--text-muted); font-size: 0.9rem; text-align: center; margin-bottom: 1rem;">Share a room invite by QR. The initial handshake uses the PeerJS signaling broker, so both devices need internet; file traffic then goes directly peer-to-peer.</p>
             <div id="airgap-scanner-container" style="width: 100%; min-height: 250px; background: #000; border: 1px solid #39ff14; margin-bottom: 1rem; position: relative; display: none;"></div>
             <div id="airgap-qr-display" style="background: #fff; padding: 10px; display: none; margin-bottom: 1rem;"></div>
             <button id="btn-airgap-generate" class="custom-btn" style="border-color: #39ff14; color: #39ff14; width: 100%; margin-bottom: 0.5rem;">GENERATE MY QR</button>
@@ -2354,7 +2427,7 @@ Scanning active WebRTC peer connection...
     </div>
 
     <!-- 3D CYBERSPACE OVERLAY -->
-    <div id="cyberspace-overlay" class="hidden" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 9999; background: #000;">
+    <div id="cyberspace-overlay" class="hidden" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 9999; background: #000; overflow: hidden;">
         <div class="cyberspace-top-bar">
             <button id="btn-cyberspace-radar" class="cyberspace-nav-btn radar-nav-btn" title="Switch back to Proximity Radar">
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -2380,12 +2453,12 @@ Scanning active WebRTC peer connection...
     </div>
 
     <!-- SCRIPTS -->
-    <script src="app.js?v=126"></script>
-    <script src="plugins.js?v=13"></script>
+    <script src="app.js?v=140"></script>
+    <script src="plugins.js?v=15"></script>
     <script>
         if ('serviceWorker' in navigator) {
             const registerSW = () => {
-                navigator.serviceWorker.register('./sw.js?v=187').then(reg => {
+                navigator.serviceWorker.register('./sw.js?v=206').then(reg => {
                     reg.update();
                 }).catch(err => {
                     console.log('SW Registration failed: ', err);

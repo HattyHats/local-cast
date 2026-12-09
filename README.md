@@ -1,34 +1,34 @@
-# 🌐 LOCAL-CAST v3.6 // Zero-Knowledge Decentralized WebOS & Swarm Network
+# 🌐 LOCAL-CAST v3.6 // Zero-Storage Decentralized WebOS & Swarm Network
 
 [![Version](https://img.shields.io/badge/Version-v3.6-39ff14.svg)](https://local-cast.org)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 [![WebRTC](https://img.shields.io/badge/WebRTC-Peer--to--Peer-00f0ff.svg)](https://webrtc.org/)
 [![Cryptography](https://img.shields.io/badge/Crypto-AES--GCM--256%20%7C%20ECDH%20P--256-39ff14.svg)](https://developer.mozilla.org/en-US/docs/Web/API/Web_Crypto_API)
 [![Biometrics](https://img.shields.io/badge/Biometrics-WebAuthn%20%7C%20FIDO2-ff007f.svg)](https://developer.mozilla.org/en-US/docs/Web/API/Web_Authentication_API)
-[![Screen Share](https://img.shields.io/badge/Screen%20Share-P2P%2060%20FPS-b026ff.svg)](https://developer.mozilla.org/en-US/docs/Web/API/Screen_Capture_API)
+[![Screen Share](https://img.shields.io/badge/Screen%20Share-P2P%201080p30-b026ff.svg)](https://developer.mozilla.org/en-US/docs/Web/API/Screen_Capture_API)
 [![PWA](https://img.shields.io/badge/PWA-Installable%20%26%20Share%20Target-yellow.svg)](https://developer.mozilla.org/en-US/docs/Web/Progressive_web_apps)
 [![WebGL](https://img.shields.io/badge/3D%20Engine-Three.js-00f0ff.svg)](https://threejs.org/)
 
-**Local-Cast** is a serverless, zero-knowledge, browser-native operating system engineered for decentralized file sharing, swarm torrent distribution, multi-sig secure vaults, real-time code execution, collaborative project boards, synchronized media watch parties, multiplayer gaming, low-latency screen sharing, and 3D spatial cyberspace telemetry. 
+**Local-Cast** is a serverless, zero-storage, browser-native operating system engineered for decentralized file sharing, swarm torrent distribution, multi-sig secure vaults, real-time code execution, collaborative project boards, synchronized media watch parties, multiplayer gaming, low-latency screen sharing, and 3D spatial cyberspace telemetry. 
 
-Built entirely with standard web primitives (WebRTC DataChannels, WebRTC MediaStreams, Web Crypto API, WebAuthn, Web Workers, WebAssembly, IndexedDB, Three.js, and PWA Service Workers), Local-Cast requires **no accounts**, **no central servers**, **no cloud databases**, and **no third-party telemetry**. Your data lives solely in your browser's RAM and local storage, moving peer-to-peer over direct, hardware-accelerated encrypted tunnels.
+Built entirely with standard web primitives (WebRTC DataChannels, WebRTC MediaStreams, Web Crypto API, WebAuthn, Web Workers, WebAssembly, IndexedDB, Three.js, and PWA Service Workers), Local-Cast requires **no accounts**, **no central application servers**, and **no cloud file database**. “Zero-storage” means no server-side file storage: the app intentionally keeps your VFS and transfer cache in local IndexedDB/localStorage, and sends files peer-to-peer over encrypted tunnels. The page does load third-party Google Fonts and ad scripts (Affizy/TinyAdz); those requests are not analytics telemetry, but they are external network requests.
 
 ---
 
 ## ⚡ Core Architectural Capabilities
 
 ### 🚀 1. Decentralized Swarm Torrents (P2P BitTorrent Mesh)
-* **High-Throughput 16 KB Chunking:** Files are automatically divided into optimal 16 KB pieces (`16 * 1024` bytes), engineered specifically to stay safely under WebRTC SCTP packet boundaries without fragmentation.
+* **High-Throughput 60 KB Chunking:** Files are divided into 60 KB application chunks (`60 * 1024` bytes) and pipelined through a 2 MB WebRTC DataChannel buffer for high throughput with bounded memory use.
 * **True Multi-Peer Chunk Stitching & RAM Seeder Cache (v3.5):** Up to 12 concurrent chunk requests are fetched across the Host and connected Guest peers simultaneously. When any Guest finishes downloading a file, it automatically caches the assembled file in a bounded 150 MB LRU RAM Seeder Cache (`seededSwarmFiles`) and advertises full bitfield availability (`SWARM_HAVES`) to both direct mesh peers and via Host relay—multiplying room bandwidth as more peers join.
 * **Live Bitfield Chunk Matrix:** A real-time visual grid displays the exact status of every individual chunk (`pending`, `downloading`, `cached`) as it streams across the mesh.
 * **Resumable IndexedDB Cache:** Chunks are saved locally in an indexed database (`swarmChunks`). If a connection is interrupted, transfers resume instantly from the last received chunk without restarting.
 * **Real-Time Swarm Telemetry:** Live active peer source counters (`⚡ N Swarm Sources`), dynamic ETA calculations, and download speed rate trackers.
 
-### 🔐 2. Multi-Sig "Nuclear" Vaults & Zero-Knowledge Security
+### 🔐 2. Multi-Sig "Nuclear" Vaults & Network-Zero-Knowledge Security
 * **Consensus Voting Protocol:** Mark confidential folders as "Nuclear Vaults". Unlocking requires dynamic cryptographic authorization and a synchronized quorum vote from connected peers.
 * **Dynamic Quorum Threshold:** Automatically configures a 1-approval quorum for 2-peer rooms (Host + Guest), or allows the Host to select a custom $M$-of-$N$ threshold for larger mesh swarms.
 * **Dynamic PIN & Enter-Key Authorization:** Quick PIN-protected access with synchronized voting prompts across the mesh and Enter-key submission.
-* **Biometric Hardware Authentication (WebAuthn / Passkeys):** Unlock password-secured folders and vaults with Touch ID, Face ID, Windows Hello, or FIDO2 hardware keys via the Web Authentication API (`navigator.credentials`), bypassing repetitive password entry while preserving zero-knowledge security.
+* **Biometric Hardware Authentication (WebAuthn / Passkeys):** Use Touch ID, Face ID, Windows Hello, or a FIDO2 key as a local convenience gate for password-secured folders and vaults. The password is encrypted locally under a WebAuthn credential-derived key; because this is not a PRF/secret-bearing assertion, treat biometrics as convenience rather than protection from a same-origin script compromise.
 * **60-Second Security Countdown:** Authorization requests feature a synchronized 60-second countdown timer. If quorum is not met, the request automatically expires.
 * **Session Cache Re-Arming:** Toggling or re-locking vaults triggers a synchronized `NUCLEAR_VAULT_RESET` broadcast, invalidating cached authorization tokens across all peers so vaults re-lock securely.
 * **AES-GCM-256 + ECDH P-256:** Cryptographic keys are derived in volatile browser RAM using PBKDF2-SHA256 (100,000 iterations). Files are encrypted locally *before* transmission or storage.
@@ -42,7 +42,7 @@ Built entirely with standard web primitives (WebRTC DataChannels, WebRTC MediaSt
 * **Burn / Self-Destruct Protocol — Download Limits & Timers (v3.6):** Configure files or folders to self-destruct after a custom download count (`1 DL`, `3 DLs`, `5 DLs`, custom) or countdown timer (`1m`–`1h`, custom) — or both at once — with live ticking explorer badges and automatic Host VFS + P2P Swarm chunk cache purging.
 * **Honey-Pot Traps:** Right-click any folder to designate it as an active decoy honey-pot. Unauthorized access attempts log silent strikes. After 3 strikes, the intruder is permanently disconnected and their browser UI is locked down.
 * **Dead Drops (Invisible Folders):** Conceal sensitive folders from guest view completely. Reveal them exclusively in the Host terminal with `/deaddrop`.
-* **Emergency Burn Notice ("Destroy Network"):** One-click panic button that severs all WebRTC channels, wipes cryptographic keys from RAM, and purges IndexedDB storage with zero forensic traces.
+* **Emergency Burn Notice ("Burn Server"):** One-click panic button that severs all WebRTC channels, wipes cryptographic keys from RAM, and purges IndexedDB storage with zero forensic traces.
 
 ### 🕹️ 5. P2P Swarm Arcade, Watch Party Theater, CyberBoard & Code Sandbox
 * **P2P Collaborative CyberBoard — Kanban & Data Tables (v3.5):**
@@ -50,19 +50,19 @@ Built entirely with standard web primitives (WebRTC DataChannels, WebRTC MediaSt
   * Supports priority badges (`HIGH`, `MED`, `LOW`), `@Assignee` pills, custom `#tags`, instant search filtering, desktop drag-and-drop, touch-friendly mobile `◀` / `▶` column controls, one-click **JSON / CSV Export & Import**, and granular **Host Guest Access Control**.
 * **QuickPad + Live Code Execution Sandbox (v3.5):**
   * Built directly into Local-Cast with 100% serverless, zero-cloud WebRTC synchronization, multi-tab file management, live multiplayer cursors, line numbers, and Markdown live preview.
-  * **In-Browser JS & Python WASM Runner:** Execute JavaScript/TypeScript inside an isolated Web Worker (with 8s infinite-loop protection) or Python (`.py`) via on-demand **Pyodide WebAssembly** directly from QuickPad (`⚡ RUN CODE` / <kbd>Ctrl+Enter</kbd>) or from the CLI Terminal (`run <filename>`), with optional P2P console output broadcasting to collaborators.
+  * **In-Browser JS & Python WASM Runner:** Execute JavaScript/TypeScript inside an opaque-origin sandboxed iframe + Web Worker (with `connect-src 'none'` CSP and 5s infinite-loop protection) or Python (`.py`) via on-demand **Pyodide WebAssembly** directly from QuickPad (`⚡ RUN CODE` / <kbd>Ctrl+Enter</kbd>) or from the CLI Terminal (`run <filename>`), with optional P2P console output broadcasting to collaborators.
 * **P2P Watch Party Theater & Live Reactions (v3.5):**
   * Right-click any video or audio file (`🍿 Start Watch Party`) or click `🍿 WATCH PARTY` inside the Media Player to open the media across all connected peers simultaneously.
   * Synchronizes Play, Pause, Seek (with 0.65s drift tolerance), and Playback Speed (`0.5x`–`2x`) across the swarm, complete with a `⚡ RESYNC ALL` button and floating real-time emoji reactions (`🔥`, `😂`, `🤯`, `❤️`, `👏`, `🍿`, `🚀`, `💀`).
 * **Real-Time Multiplayer Gaming:** 60 FPS low-latency <strong style="color: #39ff14;">Cyber-Pong</strong> (synchronized paddle physics), <strong style="color: #00f0ff;">Holo-Chess</strong> (powered by chess.js with full FEN network synchronization), and classic <strong style="color: #ff007f;">Neon-Tac-Toe</strong>.
-* **Retro NES 8-bit Emulator:** Play classic ROMs in-browser with delta-time canvas streaming broadcasted to all connected guests at 60 FPS over WebRTC.
+* **Retro NES 8-bit Emulator:** Play classic ROMs in-browser with 60 FPS local emulation and 30 FPS canvas streaming broadcasted to all connected guests over WebRTC.
 * **Collaborative P2P Whiteboard (Infinite Canvas):** 
   * Real-time synchronized canvas with multi-user vector drawing, touch/stylus support, and color palette selection.
   * **Zoom & Pan Navigation:** Smooth cursor-centered mouse wheel zoom, Spacebar hold-to-pan, on-canvas Quick Zoom HUD, and pinch-to-zoom multi-touch gestures (`25%` to `500%` zoom range).
   * **Drag-and-Drop Image Stamping:** Drop or paste images directly onto the canvas with real-time peer distribution and coordinate lock.
   * **Persistent Laser Beacons & Text Annotations:** Real-time pointer trails with solid peer nameplate badges and inline vector text placement.
   * **Host Access Control:** Granular individual guest switches, one-click "Allow All", admission dialogs, and instant canvas state synchronization.
-* **Low-Latency P2P Screen Sharing:** Broadcast your desktop, application window, or browser tab directly to connected peers over hardware-accelerated WebRTC media streams at up to 60 FPS. Supports Picture-in-Picture (PiP), full-screen viewer, and optional system audio with zero intermediary servers.
+* **Low-Latency P2P Screen Sharing:** Broadcast your desktop, application window, or browser tab directly to connected peers over hardware-accelerated WebRTC media streams at up to 1080p30. Supports Picture-in-Picture (PiP), full-screen viewer, and optional system audio with zero intermediary servers.
 * **Swarm Jukebox:** Synchronized room-wide audio streaming of MP3/WAV tracks broadcast directly across the mesh.
 
 ### 🗂️ 6. Multi-File Selection & Batch Operations
@@ -77,7 +77,7 @@ Built entirely with standard web primitives (WebRTC DataChannels, WebRTC MediaSt
 
 ### 📡 7. Proximity Radar, Comm-Links & Real-Time Voice Masking (v3.2)
 * **2D Proximity Radar:** Visualizes connected peers with real-time signal strength, round-trip ping, and role indicators.
-* **Encrypted Whisper Channels:** 1-on-1 private messaging channels with zero-knowledge encryption.
+* **Encrypted Whisper Channels:** 1-on-1 private messaging channels with per-leg AES-GCM encryption. Guest↔guest whispers are relayed through the host, which decrypts and re-encrypts them, so the host can read that relayed content.
 * **Untraceable Real-Time Voice Masking:** Browser-native DSP audio engine built with the Web Audio API (`AudioContext`, `createScriptProcessor`, circular buffers, and dual Hann-windowed granular pitch shifters). Scrambles vocal timbre, harmonic formants, and biometric identifiers in real time before transmission across WebRTC:
   * 🤖 **ROBOTIC:** Cyborg vocoder synthesizer with carrier-frequency ring modulation and wave-folding saturation.
   * 👹 **DEEP BRUTE:** -7.5 semitone granular drop with 1-pole low-pass resonance filter and warm bass saturation.
@@ -90,8 +90,8 @@ Built entirely with standard web primitives (WebRTC DataChannels, WebRTC MediaSt
 * **Live Mid-Call Switching & Software Mute:** Change disguises dynamically on the fly during active calls without renegotiating WebRTC, plus instantaneous software/hardware audio mute controls.
 * **Serverless WebRTC Audio Calls:** Peer-to-peer audio transmission directly between browsers with zero intermediate audio servers or storage.
 
-### 📶 8. Air-Gap LAN Mode (100% Offline)
-* **Zero Internet Operation:** Local-Cast can operate completely disconnected from the public internet. Connect devices directly over local Wi-Fi, Ethernet, or ad-hoc mobile hotspots using a cryptographic QR-code handshake.
+### 📶 8. QR LAN Invites
+* **QR Room Invites:** The AirGap panel generates a QR code containing a room invite and can scan one to join. The current implementation still uses the PeerJS signaling broker, so the initial room handshake requires internet access; after the DataChannel opens, file traffic is direct peer-to-peer.
 
 ### 📱 9. Mobile PWA & Native OS Share Target
 * **Progressive Web App (PWA):** Installable directly to iOS, Android, macOS, Windows, and Linux home screens.
@@ -120,10 +120,10 @@ Built entirely with standard web primitives (WebRTC DataChannels, WebRTC MediaSt
 | **Release Version** | v3.6 (Vanity Room Codes, Timed/Counted Burn Protocol, `.lcroom` Snapshots, Inline PDF & Activity Feed) |
 | **Transport Layer** | WebRTC DataChannels (SCTP over DTLS/UDP) & MediaStreams (SRTP) |
 | **Network Topology** | P2P Swarm Mesh with deterministic initiator connection pairing & Host bitfield relay |
-| **Chunk Size** | 16 KB (`16384` bytes) optimized for WebRTC MTU boundaries |
+| **Chunk Size** | 60 KB (`61440` bytes) application chunks with 2 MB pipelined buffer |
 | **P2P Flow Control** | Event-driven `bufferedamountlow` threshold gating (2 MB pipelined buffer window) + coalesced 100ms `SWARM_HAVES` |
 | **Swarm Seeder Cache** | 150 MB LRU in-memory Blob cache (`seededSwarmFiles`) + IndexedDB `localforage` chunk store |
-| **Code Execution Sandbox** | Isolated Web Worker (JS/TS with 5s watchdog) + Pyodide v0.25.0 WebAssembly (Python) |
+| **Code Execution Sandbox** | Opaque-origin sandboxed iframe + Web Worker (JS/TS with strict CSP & 5s watchdog) + Pyodide v0.25.0 WebAssembly (Python) |
 | **Collaborative Workspace** | QuickPad (multi-tab editor + live cursors), CyberBoard (Kanban + Spreadsheet Table), Infinite Whiteboard |
 | **Storage Serialization** | Debounced IndexedDB persistence (250ms) and coalesced tree broadcasts (150ms) |
 | **Parallel Concurrency** | Up to 12 concurrent chunk request streams per download across multiple peers |
@@ -132,14 +132,14 @@ Built entirely with standard web primitives (WebRTC DataChannels, WebRTC MediaSt
 | **Symmetric Encryption** | AES-GCM-256 (hardware-accelerated Web Crypto API) |
 | **Key Derivation** | PBKDF2-SHA256 (100,000 iterations, unique salt per vault) |
 | **Asymmetric Key Exchange** | ECDH P-256 for ephemeral volatile session key agreements |
-| **Biometric Security** | WebAuthn / FIDO2 (`navigator.credentials`) with Touch ID, Face ID, Windows Hello |
+| **Biometric Security** | WebAuthn / FIDO2 convenience unlock (Touch ID, Face ID, Windows Hello) |
 | **Screen Sharing** | Hardware-downscaled 1080p30 (`getDisplayMedia` with 1.8 Mbps sender bitrate cap and `maintain-resolution` tuning for non-congested multi-peer broadcasting) |
 | **Whiteboard Engine** | Dual-canvas HTML5 Canvas 2D with hardware-accelerated CSS stage transforms (25%-500% zoom, 30 FPS laser throttle) |
 | **Batch File Engine** | Multi-node VFS transaction engine with JSZip batch archive packaging |
 | **Local Storage Engine** | IndexedDB (`localcast_db` for files/folders, `swarmChunks` for torrent pieces) |
 | **3D Cyberspace Engine** | Three.js WebGL with dynamic hardware-tier DPR scaling & Proximity Radar dual-mode switching |
 | **Multiplayer Sync** | Watch Party Theater (0.65s drift sync + emoji reactions), FEN notation (Chess), 60 FPS delta-time (Pong), canvas stream (NES) |
-| **Offline Discovery** | Base64-encoded SDP/ICE cryptographic QR-code handshake |
+| **QR Discovery** | Room-invite QR code (signaling-broker handshake) |
 
 ---
 
@@ -175,8 +175,11 @@ Because Local-Cast is 100% client-side, you can host it on any static hosting pl
 
 ## 🔒 Security & Privacy Transparency
 
+### Local at-rest storage
+Vault passwords and the host session password are kept in this browser's IndexedDB/localStorage so a host can reopen the workspace after reload. They are never sent to a cloud server, but they are readable by another script running on the same origin. Use a dedicated browser profile for high-risk rooms, and treat “zero-knowledge” as applying to the network/server path, not to same-origin code.
+
 ### Content Privacy vs. Network Anonymity
-* **Content is 100% Zero-Knowledge:** All files, whispers, screen streams, and audio calls are encrypted client-side in browser RAM before transmission. Intermediate signaling brokers, ISPs, and eavesdroppers cannot inspect or decrypt your data.
+* **Content is encrypted per leg:** Direct host↔guest file chunks and whispers are encrypted client-side with AES-GCM-256 using per-peer keys derived over ECDH P-256 before transmission; screen share and voice calls use WebRTC's SRTP/DTLS transport encryption. Guest↔guest whispers and swarm chunks relayed through the host are decrypted and re-encrypted by the host, so the host can read that relayed content. The privacy inspector shows a key-derived safety phrase per peer — compare it out-of-band to rule out a man-in-the-middle. Intermediate signaling brokers, ISPs, and eavesdroppers cannot inspect or decrypt direct transfers or whispers.
 * **Network Layer is Direct Peer-to-Peer:** Because WebRTC establishes direct device-to-device socket connections (eliminating centralized proxy bottlenecks), connected peers exchange network packets directly. Any peer you directly connect with can view your public IP address using standard networking inspection tools (identical to BitTorrent or direct VoIP calls). 
 * **Recommendation:** If you require IP address masking when connecting with untrusted strangers, use a trusted **VPN** before establishing a session.
 
@@ -190,10 +193,10 @@ Because Local-Cast is 100% client-side, you can host it on any static hosting pl
 * **Multi-File Selection** — Hold <kbd>Ctrl</kbd> / <kbd>Cmd</kbd> and click to toggle multiple files; hold <kbd>Shift</kbd> to select a range of files. Use the floating bottom bar to batch move, delete, or zip.
 * **Whiteboard Navigation** — Hold <kbd>Spacebar</kbd> to pan the canvas; scroll mouse wheel to zoom in/out; press <kbd>+</kbd>/<kbd>=</kbd> to zoom in, <kbd>-</kbd>/<kbd>_</kbd> to zoom out, and <kbd>0</kbd> to reset zoom to 100%.
 * **Whiteboard History** — <kbd>Ctrl+Z</kbd> / <kbd>Cmd+Z</kbd> to undo, <kbd>Ctrl+Y</kbd> / <kbd>Cmd+Shift+Z</kbd> to redo.
-* **Destroy Network** — Click the red skull button in the header for instantaneous zero-trace cryptographic purging of all keys, channels, and IndexedDB caches.
+* **Burn Server** — Click the red **BURN SERVER** button in the Host Server Actions panel for instantaneous zero-trace cryptographic purging of all keys, channels, and IndexedDB caches.
 
 ---
 
 ## 📄 License
-This project is open-source and released under the **MIT License**.
+This project is open-source and released under the **GNU General Public License v3.0 (GPL-3.0)**. See [`LICENSE`](LICENSE) for full terms.
 

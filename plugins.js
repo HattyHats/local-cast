@@ -1,6 +1,6 @@
 // --- PLUGINS: 3D Cyberspace, Swarm Emulation, AirGap Offline ---
 
-// 1. AirGap Offline
+// 1. QR room invite (requires the PeerJS signaling broker for the initial handshake)
 const btnAirgap = document.getElementById('btn-airgap');
 const airgapModal = document.getElementById('airgap-modal');
 const btnAirgapClose = document.getElementById('btn-airgap-close');
@@ -52,6 +52,10 @@ if (btnAirgap) {
                 return;
             }
             
+            if (typeof QRCode === 'undefined') {
+                if (typeof showToast === 'function') showToast('QR library failed to load. Check connection and retry.', 'error');
+                return;
+            }
             const payload = JSON.stringify({ action: 'airgap_connect', peerId: myId });
             new QRCode(airgapQrDisplay, {
                 text: payload,
@@ -66,6 +70,10 @@ if (btnAirgap) {
 
     if (btnAirgapScan) {
         btnAirgapScan.addEventListener('click', () => {
+            if (typeof Html5QrcodeScanner === 'undefined') {
+                if (typeof showToast === 'function') showToast('QR scanner library failed to load. Check connection and retry.', 'error');
+                return;
+            }
             if (airgapQrDisplay) {
                 airgapQrDisplay.style.display = 'none';
                 airgapQrDisplay.innerHTML = '';
@@ -77,19 +85,20 @@ if (btnAirgap) {
                     let targetPeerId = null;
                     try {
                         const data = JSON.parse(decodedText);
-                        if (data && data.action === 'airgap_connect' && data.peerId) {
-                            targetPeerId = data.peerId;
+                        if (data && typeof data === 'object' && data.action === 'airgap_connect' && typeof data.peerId === 'string' && data.peerId.trim()) {
+                            targetPeerId = data.peerId.trim();
                         }
-                    } catch (e) {
+                    } catch (e) {}
+                    if (!targetPeerId) {
                         try {
                             const scannedUrl = new URL(decodedText, window.location.origin);
                             targetPeerId = scannedUrl.searchParams.get('room');
                         } catch (urlErr) {}
-                        if (!targetPeerId && typeof decodedText === 'string') {
-                            const candidate = decodedText.trim();
-                            if (/^[a-zA-Z0-9_-]{3,40}$/.test(candidate)) {
-                                targetPeerId = candidate;
-                            }
+                    }
+                    if (!targetPeerId && typeof decodedText === 'string') {
+                        const candidate = decodedText.trim();
+                        if (/^[a-zA-Z0-9_-]{3,40}$/.test(candidate)) {
+                            targetPeerId = candidate;
                         }
                     }
                     if (targetPeerId) {
@@ -126,8 +135,16 @@ function isEmuKeyboardActive() {
 }
 
 window.stopSwarmEmulator = function() {
+    const wasHost = isEmulatorHost;
     isEmulating = false;
     isEmulatorHost = false;
+    if (wasHost && typeof connections !== 'undefined' && Array.isArray(connections)) {
+        connections.forEach(conn => {
+            if (conn && conn.open) {
+                try { conn.send({ type: 'EMULATOR_STOPPED' }); } catch (e) {}
+            }
+        });
+    }
     if (emuInterval) {
         cancelAnimationFrame(emuInterval);
         emuInterval = null;
@@ -184,6 +201,14 @@ window.handleEmulatorStream = function(remoteStream) {
         emulatorCanvas.style.display = 'none';
     }
     video.srcObject = remoteStream;
+    remoteStream.getTracks().forEach(track => {
+        track.addEventListener('ended', () => {
+            const currentVid = document.getElementById('emu-guest-video');
+            if (!isEmulatorHost && currentVid && currentVid.srcObject === remoteStream) {
+                clearGuestEmulatorView();
+            }
+        });
+    });
     video.play().catch(e => console.warn("Emulator video play error:", e));
 
     // Guest sends inputs to Host
@@ -210,11 +235,32 @@ window.handleEmulatorStream = function(remoteStream) {
     }
 };
 
+function clearGuestEmulatorView() {
+    const guestVid = document.getElementById('emu-guest-video');
+    if (guestVid) {
+        try {
+            if (guestVid.srcObject) guestVid.srcObject.getTracks().forEach(t => t.stop());
+            guestVid.pause();
+            guestVid.srcObject = null;
+        } catch (e) {}
+        guestVid.remove();
+    }
+    if (emulatorContainer) emulatorContainer.classList.add('hidden');
+    const arcadeModal = document.getElementById('arcade-modal');
+    if (arcadeModal) arcadeModal.classList.add('hidden');
+    if (typeof showToast === 'function') showToast('Emulator stream ended.', 'info');
+}
+
 window.handlePluginMessage = function(data) {
+    if (data.type === 'EMULATOR_STOPPED') {
+        if (!isEmulatorHost) clearGuestEmulatorView();
+        return;
+    }
     if (data.type === 'EMU_INPUT' && isEmulatorHost && nes) {
+        if (!Number.isInteger(data.button) || data.button < 0 || data.button > 7) return;
         if (data.event === 'down') {
             nes.buttonDown(2, data.button); // Guest as Player 2
-        } else {
+        } else if (data.event === 'up') {
             nes.buttonUp(2, data.button);
         }
     }
@@ -270,9 +316,14 @@ if (emulatorRomInput) {
         emulatorRomInput.blur(); // Remove focus so Space/Enter don't trigger it again
         const reader = new FileReader();
         reader.onload = function(evt) {
-            initEmulator(evt.target.result);
+            const started = initEmulator(evt.target.result);
+            if (!started) {
+                emulatorRomInput.style.display = 'block';
+                emulatorRomInput.value = '';
+                return;
+            }
             setTimeout(() => {
-                broadcastEmulatorStream();
+                if (isEmulating && isEmulatorHost) broadcastEmulatorStream();
             }, 500); // Give canvas time to draw first frame
         };
         reader.readAsBinaryString(file);
@@ -292,7 +343,7 @@ function initEmulator(romBinaryData) {
     
     if (typeof jsnes === 'undefined') {
         if (typeof showToast === 'function') showToast('jsnes library not loaded!', 'error');
-        return;
+        return false;
     }
 
     nes = new jsnes.NES({
@@ -306,7 +357,14 @@ function initEmulator(romBinaryData) {
         onAudioSample: function(left, right) { }
     });
 
-    nes.loadROM(romBinaryData);
+    try {
+        nes.loadROM(romBinaryData);
+    } catch (romErr) {
+        nes = null;
+        isEmulating = false;
+        if (typeof showToast === 'function') showToast('Invalid or unsupported .nes ROM file.', 'error');
+        return false;
+    }
     isEmulating = true;
 
     let lastTime = 0;
@@ -351,10 +409,12 @@ function initEmulator(romBinaryData) {
             }
         });
     }
+    return true;
 }
 window.startHostEmulator = initEmulator;
 
 function mapKeyToNes(key) {
+    if (typeof jsnes === 'undefined' || !jsnes.Controller) return null;
     switch (key.toLowerCase()) {
         case 'arrowup':
         case 'w': return jsnes.Controller.BUTTON_UP;
@@ -499,6 +559,7 @@ function getAvatarTexture(avatarSrc, alias, colorHex, onReady) {
         const img = new Image();
         img.crossOrigin = 'anonymous';
         img.onload = () => {
+            if (!renderer || !cyberspaceOverlay || cyberspaceOverlay.classList.contains('hidden')) return;
             ctx.clearRect(0, 0, 512, 512);
 
             // Circular clip for avatar
@@ -642,14 +703,19 @@ function createPlanetNode(id, alias, colorHex, avatarSrc, isHostPlanet = false) 
 function getPeerAvatar(id) {
     if (id === 'host') {
         const hostInfo = (typeof window !== 'undefined' && window.hostPeerInfo) || null;
-        return (typeof isHost !== 'undefined' && isHost) ? (localStorage.getItem('localcast_avatar') || 'hat-logo.png') : (hostInfo ? hostInfo.avatar : 'hat-logo.png');
+        const raw = (typeof isHost !== 'undefined' && isHost) ? (localStorage.getItem('localcast_avatar') || 'hat-logo.png') : (hostInfo ? hostInfo.avatar : 'hat-logo.png');
+        return (typeof sanitizeAvatarUrl === 'function' ? sanitizeAvatarUrl(raw) : raw) || 'hat-logo.png';
     }
     if (typeof activePeers !== 'undefined' && activePeers[id] && activePeers[id].avatar) {
-        return activePeers[id].avatar;
+        const raw = activePeers[id].avatar;
+        return (typeof sanitizeAvatarUrl === 'function' ? sanitizeAvatarUrl(raw) : raw) || null;
     }
     if (typeof connections !== 'undefined' && Array.isArray(connections)) {
         const conn = connections.find(c => c.peer === id);
-        if (conn && conn.profile && conn.profile.avatar) return conn.profile.avatar;
+        if (conn && conn.profile && conn.profile.avatar) {
+            const raw = conn.profile.avatar;
+            return (typeof sanitizeAvatarUrl === 'function' ? sanitizeAvatarUrl(raw) : raw) || null;
+        }
     }
     return null;
 }
@@ -1017,24 +1083,25 @@ function initCyberspace() {
         peerList.forEach((peerData, index) => {
             const peerId = peerData.id;
             const alias = peerData.alias;
-            const colorHex = peerData.color;
-            const avatarSrc = peerData.avatar || getPeerAvatar(peerId);
+            const safeColor = (typeof sanitizeCssColor === 'function') ? sanitizeCssColor(peerData.color) : (peerData.color || '#00ffff');
+            const rawAvatar = peerData.avatar || getPeerAvatar(peerId);
+            const avatarSrc = (typeof sanitizeAvatarUrl === 'function') ? sanitizeAvatarUrl(rawAvatar) : rawAvatar;
 
             if (!peerMeshes[peerId]) {
-                const pNode = createPlanetNode(peerId, alias, colorHex, avatarSrc, false);
+                const pNode = createPlanetNode(peerId, alias, safeColor, avatarSrc, false);
                 scene.add(pNode.group);
 
                 const label = document.createElement('div');
                 label.style.position = 'absolute';
-                label.style.color = colorHex;
+                label.style.color = safeColor;
                 label.style.fontFamily = 'monospace';
                 label.style.fontSize = '12px';
                 label.style.fontWeight = 'bold';
                 label.style.letterSpacing = '1px';
-                label.style.textShadow = '0 0 8px ' + colorHex;
+                label.style.textShadow = '0 0 8px ' + safeColor;
                 label.style.background = 'rgba(5, 8, 20, 0.75)';
                 label.style.padding = '3px 8px';
-                label.style.border = '1px solid ' + colorHex;
+                label.style.border = '1px solid ' + safeColor;
                 label.style.borderRadius = '4px';
                 label.style.backdropFilter = 'blur(4px)';
                 label.style.cursor = 'pointer';
@@ -1042,14 +1109,13 @@ function initCyberspace() {
                 label.style.display = 'flex';
                 label.style.alignItems = 'center';
                 label.style.gap = '5px';
-                const safeColor = (typeof sanitizeCssColor === 'function') ? sanitizeCssColor(colorHex) : colorHex;
                 const safeAlias = (typeof escapeHtml === 'function') ? escapeHtml(alias) : String(alias).replace(/</g, '&lt;').replace(/>/g, '&gt;');
                 label.innerHTML = `<span style="width:6px; height:6px; border-radius:50%; background:${safeColor}; box-shadow:0 0 6px ${safeColor};"></span><span>${safeAlias}</span>`;
                 
                 label.addEventListener('click', (e) => {
                     e.stopPropagation();
                     const curEntry = peerMeshes[peerId];
-                    handleCyberspaceNodeClick(peerId, curEntry ? curEntry.alias : alias, curEntry ? curEntry.color : colorHex);
+                    handleCyberspaceNodeClick(peerId, curEntry ? curEntry.alias : alias, curEntry ? curEntry.color : safeColor);
                 });
 
                 cyberspaceLabelsContainer.appendChild(label);
@@ -1058,7 +1124,7 @@ function initCyberspace() {
                     mesh: pNode.group,
                     node: pNode,
                     label: label,
-                    color: colorHex,
+                    color: safeColor,
                     alias: alias,
                     avatar: avatarSrc
                 };
@@ -1067,17 +1133,17 @@ function initCyberspace() {
             const p = peerMeshes[peerId];
             
             // Check if profile details changed
-            if (p.alias !== alias || p.color !== colorHex || p.avatar !== avatarSrc) {
-                p.node.applyTexture(avatarSrc, alias, colorHex);
-                p.node.shellMesh.material.color.set(colorHex);
-                if (p.node.ringMesh) p.node.ringMesh.material.color.set(colorHex);
-                p.color = colorHex;
+            if (p.alias !== alias || p.color !== safeColor || p.avatar !== avatarSrc) {
+                p.node.applyTexture(avatarSrc, alias, safeColor);
+                p.node.shellMesh.material.color.set(safeColor);
+                if (p.node.ringMesh) p.node.ringMesh.material.color.set(safeColor);
+                p.color = safeColor;
                 p.alias = alias;
                 p.avatar = avatarSrc;
-                const safeColor = (typeof sanitizeCssColor === 'function') ? sanitizeCssColor(colorHex) : colorHex;
                 const safeAlias = (typeof escapeHtml === 'function') ? escapeHtml(alias) : String(alias).replace(/</g, '&lt;').replace(/>/g, '&gt;');
                 p.label.style.color = safeColor;
                 p.label.style.borderColor = safeColor;
+                p.label.style.textShadow = '0 0 8px ' + safeColor;
                 p.label.innerHTML = `<span style="width:6px; height:6px; border-radius:50%; background:${safeColor}; box-shadow:0 0 6px ${safeColor};"></span><span>${safeAlias}</span>`;
             }
 
@@ -1094,7 +1160,7 @@ function initCyberspace() {
             // Billboard avatar disc to face camera perfectly
             p.node.avatarDisc.quaternion.copy(camera.quaternion);
 
-            updateLabel(p.mesh, alias, colorHex, p.label);
+            updateLabel(p.mesh, alias, safeColor, p.label);
         });
 
         if (window.cyberspaceBeams) {
@@ -1122,17 +1188,19 @@ function initCyberspace() {
         let label = existingLabel;
         if (!label) {
             if (!mesh.userData.labelEl) {
+                const safeColor = (typeof sanitizeCssColor === 'function') ? sanitizeCssColor(color) : (color || '#00ffff');
+                const safeText = (typeof escapeHtml === 'function') ? escapeHtml(text) : String(text).replace(/</g, '&lt;').replace(/>/g, '&gt;');
                 mesh.userData.labelEl = document.createElement('div');
                 mesh.userData.labelEl.style.position = 'absolute';
-                mesh.userData.labelEl.style.color = color;
+                mesh.userData.labelEl.style.color = safeColor;
                 mesh.userData.labelEl.style.fontFamily = 'monospace';
                 mesh.userData.labelEl.style.fontSize = '12px';
                 mesh.userData.labelEl.style.fontWeight = 'bold';
                 mesh.userData.labelEl.style.letterSpacing = '1px';
-                mesh.userData.labelEl.style.textShadow = '0 0 8px ' + color;
+                mesh.userData.labelEl.style.textShadow = '0 0 8px ' + safeColor;
                 mesh.userData.labelEl.style.background = 'rgba(5, 8, 20, 0.75)';
                 mesh.userData.labelEl.style.padding = '3px 8px';
-                mesh.userData.labelEl.style.border = '1px solid ' + color;
+                mesh.userData.labelEl.style.border = '1px solid ' + safeColor;
                 mesh.userData.labelEl.style.borderRadius = '4px';
                 mesh.userData.labelEl.style.backdropFilter = 'blur(4px)';
                 mesh.userData.labelEl.style.cursor = 'pointer';
@@ -1140,12 +1208,10 @@ function initCyberspace() {
                 mesh.userData.labelEl.style.display = 'flex';
                 mesh.userData.labelEl.style.alignItems = 'center';
                 mesh.userData.labelEl.style.gap = '5px';
-                const safeColor = (typeof sanitizeCssColor === 'function') ? sanitizeCssColor(color) : color;
-                const safeText = (typeof escapeHtml === 'function') ? escapeHtml(text) : String(text).replace(/</g, '&lt;').replace(/>/g, '&gt;');
                 mesh.userData.labelEl.innerHTML = `<span style="width:6px; height:6px; border-radius:50%; background:${safeColor}; box-shadow:0 0 6px ${safeColor};"></span><span>${safeText}</span>`;
                 mesh.userData.labelEl.addEventListener('click', (e) => {
                     e.stopPropagation();
-                    handleCyberspaceNodeClick(mesh.userData.id || 'host', text, color);
+                    handleCyberspaceNodeClick(mesh.userData.id || 'host', text, safeColor);
                 });
                 cyberspaceLabelsContainer.appendChild(mesh.userData.labelEl);
             }

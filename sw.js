@@ -1,4 +1,4 @@
-const CACHE_NAME = 'localcast-v187';
+const CACHE_NAME = 'localcast-v206';
 const ASSETS = [
     './',
     './index.html',
@@ -29,8 +29,15 @@ self.addEventListener('install', (e) => {
             const localAssets = ASSETS.filter(a => a.startsWith('.'));
             const cdnAssets = ASSETS.filter(a => !a.startsWith('.'));
             // Bypass the HTTP cache: otherwise install can snapshot a stale index.html.
+            // Cache each local asset independently; one unavailable image must not
+            // leave the whole offline shell empty.
             const localRequests = localAssets.map(url => new Request(url, { cache: 'no-store' }));
-            await cache.addAll(localRequests).catch(err => console.warn('SW local pre-cache error:', err));
+            const localResults = await Promise.allSettled(localRequests.map(req => cache.add(req)));
+            localResults.forEach((result, i) => {
+                if (result.status === 'rejected') {
+                    console.warn('SW local pre-cache skipped:', localAssets[i], result.reason);
+                }
+            });
             return Promise.allSettled(cdnAssets.map(url => cache.add(url)));
         })
     );
@@ -38,9 +45,12 @@ self.addEventListener('install', (e) => {
 
 self.addEventListener('fetch', (e) => {
     const url = e.request.url;
+    let parsedUrl = null;
+    try { parsedUrl = new URL(url); } catch (err) {}
+    const isSameOrigin = !!(parsedUrl && parsedUrl.origin === self.location.origin);
 
-    // Intercept Web Share Target POST request
-    if (e.request.method === 'POST' && url.includes('/index.html')) {
+    // Intercept same-origin Web Share Target POST request only
+    if (e.request.method === 'POST' && isSameOrigin && parsedUrl.pathname.endsWith('/index.html')) {
         e.respondWith((async () => {
             try {
                 const formData = await e.request.formData();
@@ -75,9 +85,9 @@ self.addEventListener('fetch', (e) => {
         return;
     }
 
-    // Only intercept same-origin static requests or explicit CDN scripts
-    const isSameOrigin = url.startsWith(self.location.origin);
-    const isCdn = url.includes('cdnjs.cloudflare.com') || url.includes('unpkg.com') || url.includes('fonts.googleapis.com') || url.includes('fonts.gstatic.com');
+    // Only intercept same-origin static requests or explicit CDN hostnames.
+    const ALLOWED_CDN_HOSTS = ['cdnjs.cloudflare.com', 'unpkg.com', 'fonts.googleapis.com', 'fonts.gstatic.com'];
+    const isCdn = !!(parsedUrl && ALLOWED_CDN_HOSTS.includes(parsedUrl.hostname));
 
     if (!isSameOrigin && !isCdn) {
         return;

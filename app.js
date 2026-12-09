@@ -31,13 +31,46 @@ function sanitizeCssColor(color) {
 function sanitizeThumbnailUrl(thumb) {
     if (typeof thumb !== 'string') return null;
     const trimmed = thumb.trim();
-    if (trimmed.startsWith('data:image/png;base64,') || 
-        trimmed.startsWith('data:image/jpeg;base64,') || 
-        trimmed.startsWith('data:image/webp;base64,') ||
-        trimmed.startsWith('data:image/gif;base64,')) {
-        return trimmed;
-    }
+    // Only accept a complete base64 image payload. Prefix checks alone let a
+    // crafted string close the attribute/background-image context and inject
+    // markup when a remote peer supplies a thumbnail.
+    const match = /^data:image\/(png|jpeg|webp|gif);base64,([A-Za-z0-9+/=]+)$/.exec(trimmed);
+    if (!match || match[2].length > 4 * 1024 * 1024) return null;
+    return `data:image/${match[1]};base64,${match[2]}`;
+}
+
+function sanitizeAvatarUrl(avatar) {
+    if (typeof avatar !== 'string') return null;
+    const trimmed = avatar.trim();
+    if (trimmed.length > 2 * 1024 * 1024) return null;
+    if (/^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(trimmed)) return trimmed;
+    // The built-in emoji avatars are URL-encoded SVG data URIs. Disallow unencoded
+    // CSS delimiters (parentheses, commas, quotes) so url(...) injection is impossible.
+    if (/^data:image\/svg\+xml;utf8,[A-Za-z0-9%._~!$&=:@/?+-]+$/.test(trimmed)) return trimmed;
+    // Allow only bundled same-origin avatar assets, never arbitrary remote URLs.
+    if (/^(\.\/)?(hat-logo\.png|icon-\d+\.png|apple-touch-icon\.png)$/.test(trimmed)) return trimmed;
     return null;
+}
+
+function sanitizeWhiteboardImageUrl(imgUrl) {
+    if (typeof imgUrl !== 'string') return null;
+    const trimmed = imgUrl.trim();
+    if (trimmed.length > 8 * 1024 * 1024) return null;
+    const match = /^data:image\/(png|jpeg|jpg|webp|gif);base64,([A-Za-z0-9+/=\s]+)$/.exec(trimmed);
+    if (!match) return null;
+    return `data:image/${match[1] === 'jpg' ? 'jpeg' : match[1]};base64,${match[2].replace(/\s+/g, '')}`;
+}
+
+function sanitizePadFile(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const id = typeof raw.id === 'string' ? raw.id : '';
+    if (!/^[a-zA-Z0-9_-]{1,64}$/.test(id)) return null;
+    return {
+        id,
+        name: sanitizeFilename(typeof raw.name === 'string' ? raw.name : 'notes.txt'),
+        content: typeof raw.content === 'string' ? raw.content : '',
+        rev: Number(raw.rev) || 0
+    };
 }
 
 function sanitizeFilename(name) {
@@ -274,10 +307,10 @@ const chatMessages = document.getElementById('chat-messages');
 const chatInput = document.getElementById('chat-input');
 const btnSendChat = document.getElementById('btn-send-chat');
 
-const btnNewNote = document.getElementById('btn-new-note');
 const editorModal = document.getElementById('editor-modal');
 const editorFilename = document.getElementById('editor-filename');
 const editorTextarea = document.getElementById('editor-textarea');
+let currentEditorFileId = null;
 const btnSaveNote = document.getElementById('btn-save-note');
 const btnCloseEditor = document.getElementById('btn-close-editor');
 
@@ -419,6 +452,7 @@ let lastSelectedClientIndex = -1;
 
 const hostView = document.getElementById('host-view');
 const clientView = document.getElementById('client-view');
+const guestView = document.getElementById('guest-view');
 
 const statusIndicator = document.getElementById('status-indicator');
 const statusDot = statusIndicator ? statusIndicator.querySelector('.status-dot') : null;
@@ -853,10 +887,14 @@ if (btnRemoveFolderPassword) {
                 targetLockFolderNode.isVault = false;
             }
             delete targetLockFolderNode.password;
+            delete targetLockFolderNode.isNuclear;
+            delete targetLockFolderNode.nuclearVotesRequired;
             targetLockFolderNode.isLocked = false;
             delete unlockedVaults[targetLockFolderNode.id];
+            if (typeof resetNuclearVaultState === 'function') resetNuclearVaultState(targetLockFolderNode.id);
             connections.forEach(c => {
                 if (c.unlockedFolders) c.unlockedFolders.delete(targetLockFolderNode.id);
+                if (c.open && c.isAuthenticated) safeSend(c, { type: 'NUCLEAR_VAULT_RESET', folderId: targetLockFolderNode.id });
             });
             if (setFolderPasswordModal) setFolderPasswordModal.classList.add('hidden');
             showToast("Folder password removed", "info");
@@ -1374,6 +1412,10 @@ function triggerBurnSequence() {
     playBurnAlarm();
 
     try {
+        if (typeof window.stopSwarmEmulator === 'function') window.stopSwarmEmulator();
+        if (typeof window.exitCyberspace === 'function') window.exitCyberspace(false);
+        if (typeof stopHostCaptureForLock === 'function') stopHostCaptureForLock();
+        if (typeof closeGuestSessionModalsForLock === 'function') closeGuestSessionModalsForLock();
         if (typeof endCommLink === 'function') endCommLink();
         if (typeof cleanupVoiceProcessor === 'function') cleanupVoiceProcessor();
         if (typeof localMediaStream !== 'undefined' && localMediaStream) {
@@ -1401,7 +1443,33 @@ function triggerBurnSequence() {
             clearTimeout(broadcastTreeTimer);
             broadcastTreeTimer = null;
         }
+        if (typeof metaCacheSaveTimer !== 'undefined' && metaCacheSaveTimer) {
+            clearTimeout(metaCacheSaveTimer);
+            metaCacheSaveTimer = null;
+        }
+        if (typeof activeTransferMetaCache !== 'undefined' && activeTransferMetaCache) activeTransferMetaCache.clear();
+        if (typeof nativeDecryptedCache !== 'undefined' && nativeDecryptedCache) nativeDecryptedCache.clear();
         vfs = new VirtualFileSystem();
+        if (typeof unlockedVaults !== 'undefined') unlockedVaults = {};
+        if (typeof clientUnlockedVaults !== 'undefined') clientUnlockedVaults = {};
+        if (typeof nuclearUnlocked !== 'undefined' && nuclearUnlocked) nuclearUnlocked.clear();
+        if (typeof clientNuclearUnlocked !== 'undefined' && clientNuclearUnlocked) clientNuclearUnlocked.clear();
+        if (typeof activeNuclearVotes !== 'undefined') activeNuclearVotes = {};
+        if (typeof hostPassword !== 'undefined') hostPassword = null;
+        if (typeof nativeVaultPassword !== 'undefined') nativeVaultPassword = null;
+        if (typeof nativeVaultHandle !== 'undefined') nativeVaultHandle = null;
+        if (typeof nativeVaultOTP !== 'undefined') nativeVaultOTP = null;
+        if (typeof guestNativePermissions !== 'undefined') guestNativePermissions = {};
+        if (typeof activePeers !== 'undefined') activePeers = {};
+        if (typeof incomingTransfers !== 'undefined') Object.keys(incomingTransfers).forEach(k => delete incomingTransfers[k]);
+        if (typeof activeSwarmDownloads !== 'undefined' && activeSwarmDownloads) {
+            activeSwarmDownloads.forEach(dl => { try { dl.abort(); } catch (err) {} });
+            activeSwarmDownloads.clear();
+        }
+        if (typeof seededSwarmFiles !== 'undefined' && seededSwarmFiles) seededSwarmFiles.clear();
+        if (typeof swarmBitfields !== 'undefined' && swarmBitfields) swarmBitfields.clear();
+        if (typeof localFileBitfields !== 'undefined' && localFileBitfields) localFileBitfields.clear();
+        if (typeof roomActivityEntries !== 'undefined') roomActivityEntries.length = 0;
     } catch (e) {}
 
     try {
@@ -1410,6 +1478,11 @@ function triggerBurnSequence() {
 
     try {
         if (typeof sessionStorage !== 'undefined') sessionStorage.clear();
+        if (typeof localStorage !== 'undefined') {
+            ['localcast_vault_biometric', 'localcast_native_pad', 'localcast_cyberboard', 'localcast_vanity_slug'].forEach(k => {
+                try { localStorage.removeItem(k); } catch (err) {}
+            });
+        }
     } catch (e) {}
 
     try {
@@ -1430,6 +1503,19 @@ function triggerBurnSequence() {
         }
     } catch (e) {}
 
+    // Emergency burn must also drop every derived AES key and the ECDH
+    // private material; closing sockets alone does not wipe page memory.
+    try {
+        if (typeof peerEcdhSharedKeys !== 'undefined' && peerEcdhSharedKeys) peerEcdhSharedKeys.clear();
+        if (typeof peerEcdhPublicKeys !== 'undefined' && peerEcdhPublicKeys) peerEcdhPublicKeys.clear();
+        if (typeof e2eeCapablePeers !== 'undefined') e2eeCapablePeers.clear();
+        if (typeof ecdhKeyWaiters !== 'undefined' && ecdhKeyWaiters) ecdhKeyWaiters.clear();
+        if (typeof myEcdhKeyPair !== 'undefined') myEcdhKeyPair = null;
+        if (typeof myEcdhPublicKeyRaw !== 'undefined') myEcdhPublicKeyRaw = null;
+        if (typeof ecdhInitPromise !== 'undefined') ecdhInitPromise = null;
+        refreshE2eeBadge();
+    } catch (e) {}
+
     renderBurnedScreen();
 }
 
@@ -1437,6 +1523,12 @@ function triggerBurnSequence() {
 
 // --- VIRTUAL FILE SYSTEM ---
 let saveVFSTimer = null;
+let saveVFSPendingResolvers = [];
+
+function resolveSaveVFSPending() {
+    const list = saveVFSPendingResolvers.splice(0, saveVFSPendingResolvers.length);
+    list.forEach(fn => { try { fn(); } catch (e) {} });
+}
 
 async function doSaveVFSToDB() {
     if(!isHost) return;
@@ -1478,14 +1570,17 @@ async function saveVFSToDB(immediate = false) {
     if (!isHost) return;
     if (immediate) {
         if (saveVFSTimer) { clearTimeout(saveVFSTimer); saveVFSTimer = null; }
-        return await doSaveVFSToDB();
+        await doSaveVFSToDB();
+        resolveSaveVFSPending();
+        return;
     }
     return new Promise(resolve => {
+        saveVFSPendingResolvers.push(resolve);
         if (saveVFSTimer) clearTimeout(saveVFSTimer);
         saveVFSTimer = setTimeout(async () => {
             saveVFSTimer = null;
             await doSaveVFSToDB();
-            resolve();
+            resolveSaveVFSPending();
         }, 250);
     });
 }
@@ -1496,6 +1591,38 @@ let nativeVaultHandle = null;
 let nativeVaultPassword = null;
 let nativeVaultOTP = null; // Generated for guest
 let guestNativePermissions = {}; // e.g. { 'peerId': 'read' | 'write' }
+const nativeDecryptedCache = new Map(); // Bounded TTL cache for Host Native Vault chunk streaming
+const MAX_NATIVE_DECRYPT_CACHE_ITEMS = 3;
+const MAX_NATIVE_DECRYPT_CACHE_BYTES = 50 * 1024 * 1024;
+const NATIVE_DECRYPT_CACHE_TTL_MS = 60000;
+
+async function getCachedNativeDecryptedBlob(node) {
+    if (!node || !node.isNative || node.type !== 'file') return null;
+    const now = Date.now();
+    // Prune expired entries first
+    for (const [k, entry] of nativeDecryptedCache.entries()) {
+        if (now - entry.ts > NATIVE_DECRYPT_CACHE_TTL_MS) {
+            nativeDecryptedCache.delete(k);
+        }
+    }
+    const existing = nativeDecryptedCache.get(node.id);
+    if (existing && existing.blob && (now - existing.ts <= NATIVE_DECRYPT_CACHE_TTL_MS)) {
+        // Refresh LRU order and timestamp
+        nativeDecryptedCache.delete(node.id);
+        existing.ts = now;
+        nativeDecryptedCache.set(node.id, existing);
+        return existing.blob;
+    }
+    const blob = await getDecryptedFileObj(node);
+    if (blob && blob.size <= MAX_NATIVE_DECRYPT_CACHE_BYTES) {
+        while (nativeDecryptedCache.size >= MAX_NATIVE_DECRYPT_CACHE_ITEMS) {
+            const oldestKey = nativeDecryptedCache.keys().next().value;
+            nativeDecryptedCache.delete(oldestKey);
+        }
+        nativeDecryptedCache.set(node.id, { blob, ts: now });
+    }
+    return blob;
+}
 
 async function encryptNativeFile(buffer, password) {
     const salt = crypto.getRandomValues(new Uint8Array(16));
@@ -1553,6 +1680,63 @@ async function scanNativeVault(handle, parentNode) {
     }
 }
 
+function vfsNodeWithin(node, ancestor) {
+    let cur = node;
+    while (cur) {
+        if (cur === ancestor) return true;
+        cur = cur.parent;
+    }
+    return false;
+}
+
+// Build the tree before touching current state. A failed scan must leave the
+// previous vault, password and guest authorizations intact.
+async function buildNativeVaultRoot(handle) {
+    const nativeRoot = {
+        id: 'native_root',
+        name: 'NATIVE VAULT',
+        type: 'folder',
+        isNative: true,
+        isNativeRoot: true,
+        nativeHandle: handle,
+        children: [],
+        parent: vfs.root
+    };
+    await scanNativeVault(handle, nativeRoot);
+    return nativeRoot;
+}
+
+// Commit a fully scanned Native Vault. The fixed native_root id is shared by
+// every mount, so all old per-connection unlocks must be deleted. Otherwise a
+// guest approved for the old folder would inherit access to the new one.
+function commitNativeVaultRoot(nativeRoot, handle, password) {
+    const oldRoots = vfs.root.children.filter(c => c.isNativeRoot);
+    if (oldRoots.some(root => vfsNodeWithin(vfs.currentDir, root))) {
+        vfs.currentDir = vfs.root;
+        if (typeof selectedNodes !== 'undefined' && selectedNodes && typeof selectedNodes.clear === 'function') {
+            selectedNodes.clear();
+        }
+    }
+
+    vfs.root.children = vfs.root.children.filter(c => !c.isNativeRoot);
+    vfs.root.children.push(nativeRoot);
+    nativeVaultHandle = handle;
+    nativeVaultPassword = password;
+    nativeVaultOTP = null;
+    guestNativePermissions = {};
+    nativeDecryptedCache.clear();
+
+    if (typeof connections !== 'undefined' && Array.isArray(connections)) {
+        connections.forEach(conn => {
+            if (conn.unlockedFolders) {
+                if (typeof conn.unlockedFolders.delete === 'function') conn.unlockedFolders.delete('native_root');
+                else delete conn.unlockedFolders['native_root'];
+            }
+            conn.nativeOtpAttempts = 0;
+        });
+    }
+}
+
 if (btnMountNative) {
     btnMountNative.addEventListener('click', async () => {
         try {
@@ -1567,40 +1751,33 @@ if (btnMountNative) {
             const vaultDescEl = document.getElementById('vault-password-desc');
             if (vaultDescEl) vaultDescEl.textContent = "Create a strong password to encrypt this Native Vault folder.";
             if (vaultPasswordInput) vaultPasswordInput.value = '';
+            let isMounting = false;
             
             const handleVaultSubmit = async () => {
                 const pass = vaultPasswordInput ? vaultPasswordInput.value : '';
-                if (!pass) return;
-                
-                nativeVaultPassword = pass;
-                nativeVaultHandle = handle;
-                
-                // Add the root Native Vault node
-                const nativeRoot = {
-                    id: 'native_root',
-                    name: 'NATIVE VAULT',
-                    type: 'folder',
-                    isNative: true,
-                    isNativeRoot: true,
-                    nativeHandle: handle,
-                    children: [],
-                    parent: vfs.root
-                };
-                vfs.root.children.push(nativeRoot);
-                await scanNativeVault(handle, nativeRoot);
-                
-                renderHostExplorer();
-                broadcastTree();
-                if (vaultPasswordModal) vaultPasswordModal.classList.add('hidden');
-                btnConfirmVaultPassword.removeEventListener('click', handleVaultSubmit);
-                btnCloseVaultModal.removeEventListener('click', handleVaultClose);
-                
-                // Save handle for next load
+                if (!pass || isMounting) return;
+                isMounting = true;
                 try {
-                    if (typeof localforage !== 'undefined') {
-                        await localforage.setItem('native_vault_handle', handle);
-                    }
-                } catch(e) { console.warn('Could not save native handle', e); }
+                    const nativeRoot = await buildNativeVaultRoot(handle);
+                    commitNativeVaultRoot(nativeRoot, handle, pass);
+                    renderHostExplorer();
+                    broadcastTree();
+                    if (vaultPasswordModal) vaultPasswordModal.classList.add('hidden');
+                    btnConfirmVaultPassword.removeEventListener('click', handleVaultSubmit);
+                    btnCloseVaultModal.removeEventListener('click', handleVaultClose);
+                    
+                    // Save handle for next load
+                    try {
+                        if (typeof localforage !== 'undefined') {
+                            await localforage.setItem('native_vault_handle', handle);
+                        }
+                    } catch(e) { console.warn('Could not save native handle', e); }
+                } catch (err) {
+                    console.error('Mount Native Vault failed:', err);
+                    if (typeof showToast === 'function') showToast('Could not read the selected folder. The previous Native Vault was kept.', 'error');
+                } finally {
+                    isMounting = false;
+                }
             };
             
             const handleVaultClose = () => {
@@ -1758,6 +1935,8 @@ let hostPassword = null;
 // Subsystems State: E2EE, Resumable Cache, Swarm & Streaming
 let myEcdhKeyPair = null;
 const peerEcdhSharedKeys = new Map(); // peerId -> CryptoKey (AES-GCM-256)
+const peerEcdhPublicKeys = new Map(); // peerId -> Uint8Array (raw P-256 public key)
+const e2eeCapablePeers = new Set(); // sent ECDH_KEY_EXCHANGE, even before derivation finishes
 const activeSwarmDownloads = new Map(); // fileId -> SwarmDownloader
 const swarmBitfields = new Map(); // `${peerId}:${fileId}` -> Set<number>
 const localFileBitfields = new Map(); // fileId -> Set<number>
@@ -1861,8 +2040,46 @@ function formatRoomDisplayCode(peerId) {
 
 function getHostShareUrl(peerId) {
     if (!peerId) return '';
-    const param = peerId.toLowerCase().startsWith('lc_room_') ? formatRoomDisplayCode(peerId) : peerId;
+    let param = peerId;
+    if (peerId.toLowerCase().startsWith('lc_room_')) {
+        const display = formatRoomDisplayCode(peerId);
+        // Preserve lc_room_ prefix if the slug itself begins with a reserved peer prefix
+        param = /^(host_|guest_|magic_)/i.test(display) ? peerId : display;
+    }
     return `${window.location.origin}${window.location.pathname}?room=${encodeURIComponent(param)}`;
+}
+
+async function copyHostShareUrl(btn) {
+    let url = (peer && peer.id) ? getHostShareUrl(peer.id) : '';
+    if (!url && joinUrl && joinUrl.textContent && /^https?:\/\//.test(joinUrl.textContent.trim())) {
+        url = joinUrl.textContent.trim();
+    }
+    if (!url) {
+        showToast('Room is still connecting — try Copy again in a moment.', 'warning');
+        return;
+    }
+    try {
+        await navigator.clipboard.writeText(url);
+    } catch (e) {
+        const temp = document.createElement('textarea');
+        temp.value = url;
+        temp.style.position = 'fixed';
+        temp.style.opacity = '0';
+        document.body.appendChild(temp);
+        temp.select();
+        try { document.execCommand('copy'); } catch (copyErr) {}
+        document.body.removeChild(temp);
+    }
+    if (btn) {
+        btn.classList.add('copied');
+        const copyText = btn.querySelector('.copy-text');
+        if (copyText) copyText.textContent = 'COPIED!';
+        setTimeout(() => {
+            btn.classList.remove('copied');
+            if (copyText) copyText.textContent = 'COPY';
+        }, 2000);
+    }
+    showToast('Connection URL copied to clipboard!');
 }
 
 let customVanitySlug = (() => {
@@ -1874,10 +2091,12 @@ const rawRoomParam = urlParams.get('room');
 const roomCode = normalizeRoomPeerId(rawRoomParam);
 const magicPeerId = urlParams.get('peer');
 const magicFileId = urlParams.get('file');
+const explicitGuestView = urlParams.get('view') === 'guest';
 
-if (roomCode || rawRoomParam) {
+if (roomCode || rawRoomParam || (magicPeerId && magicFileId) || explicitGuestView) {
     isHost = false;
 }
+document.body.classList.toggle('host-mode', isHost);
 
 const roomActivityEntries = [];
 function logRoomActivity(message, tone = 'info') {
@@ -1904,8 +2123,37 @@ function isPdfFile(name, mime) {
     return (mime && mime.toLowerCase() === 'application/pdf') || lower.endsWith('.pdf');
 }
 
+function revokeActiveMediaModalUrls() {
+    if (typeof mediaContainer !== 'undefined' && mediaContainer) {
+        const prevEl = mediaContainer.querySelector('video, audio, img, iframe');
+        if (prevEl && prevEl.src && prevEl.src.startsWith('blob:')) {
+            try { URL.revokeObjectURL(prevEl.src); } catch (e) {}
+        }
+    }
+    if (typeof btnDownloadMedia !== 'undefined' && btnDownloadMedia && btnDownloadMedia.href && btnDownloadMedia.href.startsWith('blob:')) {
+        try { URL.revokeObjectURL(btnDownloadMedia.href); } catch (e) {}
+        btnDownloadMedia.removeAttribute('href');
+    }
+}
+
+async function createSafePdfBlobUrl(blob) {
+    if (!blob || typeof blob.slice !== 'function') return null;
+    try {
+        const headBuf = await blob.slice(0, 5).arrayBuffer();
+        const bytes = new Uint8Array(headBuf);
+        if (bytes.length < 5 || bytes[0] !== 0x25 || bytes[1] !== 0x50 || bytes[2] !== 0x44 || bytes[3] !== 0x46 || bytes[4] !== 0x2D) {
+            return null;
+        }
+    } catch (e) {
+        return null;
+    }
+    const safeBlob = new Blob([blob], { type: 'application/pdf' });
+    return URL.createObjectURL(safeBlob);
+}
+
 function openPdfInMediaModal(url, name) {
     if (!mediaModal || !mediaContainer) return;
+    revokeActiveMediaModalUrls();
     if (typeof currentMediaNodeMeta !== 'undefined') currentMediaNodeMeta = null;
     if (typeof setWatchPartyUIActive === 'function') setWatchPartyUIActive(false);
     if (btnWatchPartyToggle) btnWatchPartyToggle.classList.add('hidden');
@@ -1946,6 +2194,41 @@ function syncActiveViewAds() {
     } catch (e) {}
 }
 
+function focusGuestJoinInput() {
+    const form = document.getElementById('guest-join-form');
+    const input = document.getElementById('guest-room-input');
+    if (!form || !input) return;
+    form.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    input.focus({ preventScroll: true });
+}
+
+function showGuestView() {
+    if (!guestView) return;
+    document.body.classList.add('guest-disconnected');
+    guestView.classList.remove('hidden');
+    if (hostView) hostView.classList.add('hidden');
+    if (clientView) clientView.classList.add('hidden');
+    const input = document.getElementById('guest-room-input');
+    if (input) {
+        input.value = roomCode
+            ? formatRoomDisplayCode(roomCode)
+            : (rawRoomParam ? extractRoomParam(rawRoomParam) : '');
+    }
+    const guestStateText = document.getElementById('guest-state-text');
+    if (guestStateText && statusText) guestStateText.textContent = statusText.textContent;
+    requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+}
+
+function showClientView() {
+    if (!guestView) return;
+    document.body.classList.remove('guest-disconnected');
+    guestView.classList.add('hidden');
+    if (hostView) hostView.classList.add('hidden');
+    if (clientView) clientView.classList.remove('hidden');
+    syncActiveViewAds();
+    requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+}
+
 function initApp() {
     try {
         if (magicPeerId && magicFileId) {
@@ -1958,12 +2241,15 @@ function initApp() {
                 setupHostPeer();
             });
         } else {
-            clientView.classList.remove('hidden');
-            syncActiveViewAds();
-            initClient().catch(err => {
-                console.error("Client init error:", err);
-                setupClientPeer();
-            });
+            showGuestView();
+            if (roomCode) {
+                initClient().catch(err => {
+                    console.error("Client init error:", err);
+                    setupClientPeer();
+                });
+            } else {
+                updateStatus('NOT CONNECTED', 'offline');
+            }
         }
         setTimeout(syncActiveViewAds, 800);
         setTimeout(syncActiveViewAds, 2200);
@@ -1975,35 +2261,127 @@ function initApp() {
     }
 }
 
+function closeMagicLinkModal() {
+    const modal = document.getElementById('magic-link-modal');
+    if (modal) modal.classList.add('hidden');
+    if (magicPeerInstance) {
+        try { magicPeerInstance.destroy(); } catch (e) {}
+        magicPeerInstance = null;
+    }
+}
+
 async function initMagicPeer(targetPeerId, targetFileId) {
-    document.getElementById('magic-link-modal').classList.remove('hidden');
+    const magicModal = document.getElementById('magic-link-modal');
+    if (!magicModal) return;
+    if (magicPeerInstance) {
+        try { magicPeerInstance.destroy(); } catch (e) {}
+        magicPeerInstance = null;
+    }
+    magicModal.classList.remove('hidden');
     const magicStatus = document.getElementById('magic-status');
     const magicProgressBar = document.getElementById('magic-progress-fill');
     const magicProgressText = document.getElementById('magic-progress-text');
     const magicFilename = document.getElementById('magic-filename');
+    const magicCloseBtn = document.getElementById('btn-close-magic');
+    if (magicCloseBtn) magicCloseBtn.onclick = closeMagicLinkModal;
     
-    const magicPeer = new Peer(generatePeerId('magic_'), getPeerConfig());
-    magicPeer.on("error", err => console.error("PeerJS Magic Error:", err));
+    magicPeerInstance = new Peer(generatePeerId('magic_'), getPeerConfig());
+    const magicPeer = magicPeerInstance;
+    magicPeer.on("error", err => {
+        console.error("PeerJS Magic Error:", err);
+        if (magicStatus) {
+            magicStatus.textContent = err && err.type === 'peer-unavailable'
+                ? 'Host is offline or the link expired. Close this and request a new link.'
+                : 'Connection failed. Close this and request a new link.';
+            magicStatus.style.color = 'var(--neon-red)';
+        }
+    });
     magicPeer.on('open', (id) => {
-        magicStatus.textContent = 'Connecting to Host...';
+                    magicStatus.textContent = 'Connecting to Host...';
         const conn = magicPeer.connect(targetPeerId, { reliable: true });
+        conn.on('error', err => {
+            console.error('Magic-link connection error:', err);
+            if (magicStatus) {
+                magicStatus.textContent = 'Host is offline or the link expired. Close this and request a new link.';
+                magicStatus.style.color = 'var(--neon-red)';
+            }
+        });
         
         conn.on('open', () => {
             magicStatus.textContent = 'Requesting File...';
+            sendEcdhHandshake(conn);
             conn.send({ type: 'REQUEST_MAGIC_FILE', fileId: targetFileId });
         });
         
         let fileTransfer = null;
         
-        conn.on('data', (data) => {
+        conn.on('data', async (data) => {
+            if (data.type === 'ECDH_KEY_EXCHANGE') {
+                e2eeCapablePeers.add(conn.peer);
+                handlePeerEcdhKey(conn.peer, data.publicKey).then(async key => {
+                    if (!key) return;
+                    if (!conn._ecdhSent) {
+                        conn._ecdhSent = true;
+                        sendEcdhHandshake(conn);
+                    }
+                    try {
+                        const fp = await computePeerSafetyFingerprint(conn.peer);
+                        const el = document.getElementById('magic-safety-fingerprint');
+                        if (fp && el) el.textContent = `Safety fingerprint: ${fp.emojiString}  ${fp.hexString}`;
+                    } catch(e) {}
+                });
+                return;
+            }
+            if (data.type === 'CLIENT_UPLOAD_CHUNK' && !data.e2ee && data.chunk && peerRequiresE2EE(conn.peer)) {
+                console.warn('Rejected plaintext magic-link chunk from ECDH peer');
+                return;
+            }
+            if (data.type === 'CLIENT_UPLOAD_CHUNK' && data.e2ee && data.chunk) {
+                try {
+                    data.chunk = await decryptE2EEWhenReady(conn.peer, { iv: data.iv, data: data.chunk });
+                } catch (e) {
+                    console.warn('E2EE magic-link decrypt failed:', e);
+                    magicStatus.textContent = 'Decryption Failed!';
+                    magicStatus.style.color = 'var(--neon-red)';
+                    return;
+                }
+            }
             if (data.type === 'MAGIC_FILE_ERROR') {
                 magicStatus.textContent = 'Error: ' + data.message;
                 magicStatus.style.color = 'var(--neon-red)';
+            } else if (data.type === 'AUTH_REQUIRED') {
+                magicStatus.textContent = 'Host session locked. Enter the password to continue.';
+                magicStatus.style.color = 'var(--neon-yellow)';
+                const hostPass = await cyberPrompt('This host locked the session. Enter the host password:', '', 'HOST SESSION LOCKED');
+                if (hostPass !== null && hostPass !== '') {
+                    conn.send({ type: 'AUTH_ATTEMPT', password: hostPass });
+                    magicStatus.textContent = 'Checking host password...';
+                } else {
+                    magicStatus.textContent = 'Closed without authenticating.';
+                    magicStatus.style.color = 'var(--neon-red)';
+                }
+            } else if (data.type === 'AUTH_SUCCESS') {
+                magicStatus.textContent = 'Authenticated. Requesting file...';
+                magicStatus.style.color = 'var(--neon-blue)';
+                conn.send({ type: 'REQUEST_MAGIC_FILE', fileId: targetFileId });
+            } else if (data.type === 'AUTH_FAIL') {
+                magicStatus.textContent = 'Host password is incorrect. Close this link and request a new one.';
+                magicStatus.style.color = 'var(--neon-red)';
             } else if (data.type === 'CLIENT_UPLOAD_CHUNK_START') {
+                if (peerRequiresE2EE(conn.peer) && data.e2ee !== true) {
+                    magicStatus.textContent = 'Decryption Failed!';
+                    magicStatus.style.color = 'var(--neon-red)';
+                    return;
+                }
                 magicStatus.textContent = 'Receiving Data...';
                 magicFilename.textContent = data.name;
-                fileTransfer = { chunks: [], received: 0, total: data.totalChunks, name: data.name, mime: data.mime, isEncrypted: data.isEncrypted, salt: data.salt, iv: data.iv };
+                fileTransfer = { chunks: [], received: 0, total: data.totalChunks, e2ee: data.e2ee === true, name: data.name, mime: data.mime, isEncrypted: data.isEncrypted, salt: data.salt, iv: data.iv };
             } else if (data.type === 'CLIENT_UPLOAD_CHUNK') {
+                if (fileTransfer && fileTransfer.e2ee && !data.e2ee) {
+                    magicStatus.textContent = 'Decryption Failed!';
+                    magicStatus.style.color = 'var(--neon-red)';
+                    return;
+                }
                 if (fileTransfer) {
                     fileTransfer.chunks[data.index] = data.chunk;
                     fileTransfer.received++;
@@ -2024,7 +2402,7 @@ async function initMagicPeer(targetPeerId, targetFileId) {
                             a.click();
                             
                             setTimeout(() => {
-                                conn.send({ type: 'UPLOAD_COMPLETE' });
+                                conn.send({ type: 'UPLOAD_COMPLETE', fileId: targetFileId });
                                 setTimeout(() => { conn.close(); }, 500);
                             }, 1000);
                         };
@@ -2056,6 +2434,10 @@ async function initMagicPeer(targetPeerId, targetFileId) {
         });
         
         conn.on('close', () => {
+            if (typeof peerEcdhSharedKeys !== 'undefined') peerEcdhSharedKeys.delete(conn.peer);
+            if (typeof peerEcdhPublicKeys !== 'undefined') peerEcdhPublicKeys.delete(conn.peer);
+            if (typeof e2eeCapablePeers !== 'undefined') e2eeCapablePeers.delete(conn.peer);
+            refreshE2eeBadge();
             if (magicStatus.textContent !== 'Download Complete!') {
                 magicStatus.textContent = 'Connection lost.';
                 magicStatus.style.color = 'var(--neon-red)';
@@ -2076,6 +2458,7 @@ let voiceTestAnalyser = null;
 let voiceTestAnimFrameId = null;
 let isVoiceTestActive = false;
 let currentVoiceMask = 'robotic'; // default disguise
+let magicPeerInstance = null;
 let isCallMuted = false;
 let pendingCallTarget = null;
 
@@ -2489,6 +2872,12 @@ function stopHostCaptureForLock() {
     }
     if (typeof intercomUsers !== 'undefined' && intercomUsers && typeof intercomUsers.clear === 'function') {
         intercomUsers.clear();
+    }
+    if (typeof window.stopSwarmEmulator === 'function') {
+        try { window.stopSwarmEmulator(); } catch(e) {}
+    }
+    if (typeof nativeDecryptedCache !== 'undefined' && nativeDecryptedCache) {
+        nativeDecryptedCache.clear();
     }
 }
 
@@ -2937,12 +3326,24 @@ async function initHost() {
                     // per-guest calls, or a later authenticated guest can be
                     // auto-called with the still-live screen stream.
                     stopHostCaptureForLock();
+                    guestNativePermissions = {};
+                    nativeVaultOTP = null;
+                    if (typeof activeNuclearVotes !== 'undefined') activeNuclearVotes = {};
+                    if (typeof nuclearVoteTimers !== 'undefined') {
+                        Object.keys(nuclearVoteTimers).forEach(k => { clearTimeout(nuclearVoteTimers[k]); delete nuclearVoteTimers[k]; });
+                    }
+                    if (typeof swarmBitfields !== 'undefined' && swarmBitfields) swarmBitfields.clear();
+                    Object.keys(incomingTransfers).forEach(tid => {
+                        if (typeof failTransfer === 'function') { try { failTransfer(tid, 'SESSION LOCKED'); } catch (e) {} }
+                        delete incomingTransfers[tid];
+                    });
                     connections.forEach(conn => {
                         // Locking is retroactive: a guest already in the room loses
                         // its tree and must re-authenticate like a new guest.
                         revokeHostMediaForConnection(conn.peer);
                         conn.isAuthenticated = false;
                         conn.unlockedFolders = new Set();
+                        if (typeof onPeerDisconnectedFromPad === 'function') onPeerDisconnectedFromPad(conn.peer);
                         try { conn.send({ type: 'AUTH_REQUIRED' }); } catch (e) {}
                     });
                     broadcastPeers();
@@ -2956,14 +3357,16 @@ async function initHost() {
                     if (iconLocked) iconLocked.classList.add('hidden');
                     showToast("Session lock removed");
                     connections.forEach(conn => {
-                        if (!conn.isAuthenticated) {
+                        if (conn.open && !conn.isAuthenticated && !conn.isLockedOut) {
                             conn.isAuthenticated = true;
-                            conn.send({ type: 'AUTH_SUCCESS' });
-                            conn.send({ type: 'TREE', tree: vfs.getTree(conn.unlockedFolders || new Set()) });
-                            conn.send({ type: 'GUEST_PERMISSIONS', permissions: conn.permissions });
+                            safeSend(conn, { type: 'AUTH_SUCCESS' });
+                            safeSend(conn, { type: 'TREE', tree: vfs.getTree(conn.unlockedFolders || new Set()) });
+                            safeSend(conn, { type: 'GUEST_PERMISSIONS', permissions: conn.permissions });
+                            if (typeof sendExistingSwarmBitfieldsToConn === 'function') sendExistingSwarmBitfieldsToConn(conn);
                         }
                     });
                     broadcastPeers();
+                    broadcastNetworkMap();
                 }
             }
         });
@@ -2988,6 +3391,11 @@ async function initHost() {
         if (typeof peerEcdhSharedKeys !== 'undefined' && peerEcdhSharedKeys && typeof peerEcdhSharedKeys.clear === 'function') {
             peerEcdhSharedKeys.clear();
         }
+        if (typeof peerEcdhPublicKeys !== 'undefined' && peerEcdhPublicKeys && typeof peerEcdhPublicKeys.clear === 'function') {
+            peerEcdhPublicKeys.clear();
+        }
+        if (typeof e2eeCapablePeers !== 'undefined') e2eeCapablePeers.clear();
+        refreshE2eeBadge();
         if (typeof activeScreenCalls !== 'undefined' && activeScreenCalls) {
             Object.values(activeScreenCalls).forEach(call => { try { call.close(); } catch(e) {} });
             activeScreenCalls = {};
@@ -3126,29 +3534,6 @@ async function initHost() {
             if (vanityInputEl && customVanitySlug) vanityInputEl.value = customVanitySlug.toUpperCase();
             logRoomActivity(`Host mesh online (${displayCode})`, 'success');
             
-            const btnCopyUrl = document.getElementById('btn-copy-url');
-            if (btnCopyUrl) {
-                btnCopyUrl.onclick = async () => {
-                    try {
-                        await navigator.clipboard.writeText(connectUrl);
-                    } catch(e) {
-                        const temp = document.createElement('textarea');
-                        temp.value = connectUrl;
-                        document.body.appendChild(temp);
-                        temp.select();
-                        document.execCommand('copy');
-                        document.body.removeChild(temp);
-                    }
-                    btnCopyUrl.classList.add('copied');
-                    const copyText = btnCopyUrl.querySelector('.copy-text');
-                    if (copyText) copyText.textContent = 'COPIED!';
-                    showToast("Connection URL copied to clipboard!");
-                    setTimeout(() => {
-                        btnCopyUrl.classList.remove('copied');
-                        if (copyText) copyText.textContent = 'COPY';
-                    }, 2000);
-                };
-            }
         });
 
         peer.on('connection', (conn) => {
@@ -3160,6 +3545,7 @@ async function initHost() {
             const handleOpen = () => {
                 logRoomActivity(`Peer connected (${conn.peer.slice(-8)})`, 'success');
                 sendEcdhHandshake(conn);
+                refreshE2eeBadge();
                 if (hostPassword && !conn.isAuthenticated) {
                     conn.send({ type: 'AUTH_REQUIRED' });
                 } else {
@@ -3177,16 +3563,39 @@ async function initHost() {
                 conn.on('open', handleOpen);
             }
         
-        conn.on('data', (data) => {
+        conn.on('data', async (data) => {
             if (!data || typeof data !== 'object') return;
             if (window.handlePluginMessage) window.handlePluginMessage(data);
             if (data.type === 'ECDH_KEY_EXCHANGE') {
+                e2eeCapablePeers.add(conn.peer);
                 handlePeerEcdhKey(conn.peer, data.publicKey).then(key => {
                     if (key && !conn._ecdhSent) {
                         conn._ecdhSent = true;
                         sendEcdhHandshake(conn);
                     }
                 });
+                return;
+            }
+            if (data.type === 'CLIENT_UPLOAD_CHUNK' && !data.e2ee && data.chunk && conn.isAuthenticated && peerRequiresE2EE(conn.peer)) {
+                console.warn('Rejected plaintext upload chunk from ECDH peer');
+                return;
+            }
+            if (data.type === 'CLIENT_UPLOAD_CHUNK' && data.e2ee && data.chunk && conn.isAuthenticated) {
+                try {
+                    data.chunk = await decryptE2EEWhenReady(conn.peer, { iv: data.iv, data: data.chunk });
+                } catch (e) {
+                    console.warn('E2EE upload chunk decrypt failed:', e);
+                    return;
+                }
+            }
+            if (data.type === 'UPLOAD_COMPLETE' && conn.isAuthenticated && data.fileId) {
+                const node = vfs.findNode(data.fileId);
+                if (node && isNodeAuthorizedForConnection(node, conn) && claimBurnDelivery(conn, data.fileId)) {
+                    consumeBurnNodeOnHost(data.fileId);
+                    // The magic-link receiver is finished; close the short-lived
+                    // channel so its key cannot linger in the active-peer badge.
+                    setTimeout(() => { try { conn.close(); } catch(e) {} }, 250);
+                }
                 return;
             }
             if (data.type === 'SWARM_REQUEST_CHUNK') {
@@ -3241,6 +3650,10 @@ async function initHost() {
                 }
                 return;
             }
+            if (data.type === 'SWARM_RELAY_CHUNK' && !data.e2ee && peerRequiresE2EE(conn.peer)) {
+                console.warn('Rejected plaintext swarm relay from ECDH peer');
+                return;
+            }
             if (data.type === 'SWARM_RELAY_CHUNK') {
                 if (!conn.isAuthenticated || !data.targetPeer) return;
                 const node = vfs.findNode(data.fileId);
@@ -3248,14 +3661,26 @@ async function initHost() {
                 const targetConn = connections.find(c => c.peer === data.targetPeer && c.open && c.isAuthenticated);
                 if (targetConn && isNodeAuthorizedForConnection(node, targetConn)) {
                     try {
+                        // The relay is the trust boundary: decrypt from the
+                        // sender when needed, then always encrypt for the
+                        // target's own key (never forward plaintext).
+                        const plain = data.e2ee
+                            ? await decryptE2EEWhenReady(conn.peer, { iv: data.iv, data: data.chunk })
+                            : data.chunk;
+                        const targetKey = await waitForEcdhKey(targetConn.peer, 12000);
+                        if (!targetKey) throw new Error('target ECDH key unavailable');
+                        const reenc = await encryptE2EE(targetConn.peer, plain);
+                        if (!reenc) throw new Error('relay re-encrypt failed');
                         targetConn.send({
                             type: 'SWARM_CHUNK_DATA',
                             fileId: data.fileId,
                             chunkIndex: data.chunkIndex,
-                            chunk: data.chunk,
+                            chunk: reenc.data,
+                            iv: reenc.iv,
+                            e2ee: true,
                             fromPeer: conn.peer
                         });
-                    } catch(e) {}
+                    } catch(e) { console.warn('E2EE swarm relay failed:', e); }
                 }
                 return;
             }
@@ -3264,9 +3689,13 @@ async function initHost() {
                 // Reuse the single authorisation walk: authenticated peer, and no
                 // lock, vault, native root or Dead Drop anywhere on the parent chain.
                 if (node && node.type === 'file' && isNodeAuthorizedForConnection(node, conn)) {
-                    sendFileInChunks(conn, node.id, node.fileObj, node.name, node.mime, 'CLIENT_UPLOAD_CHUNK', { isEncrypted: node.isEncrypted, salt: node.salt, iv: node.iv }).then(() => {
-                        consumeBurnNodeOnHost(node.id);
-                    });
+                    // Burn is consumed only when the receiver acknowledges the
+                    // completed download, never just because the sender loop ended.
+                    sendFileInChunks(conn, node.id, node.fileObj, node.name, node.mime, 'CLIENT_UPLOAD_CHUNK', { isEncrypted: node.isEncrypted, salt: node.salt, iv: node.iv }).then(ok => {
+                        if (!ok) {
+                            try { conn.send({ type: 'MAGIC_FILE_ERROR', message: 'Secure channel unavailable.' }); } catch(e) {}
+                        }
+                    }).catch(err => console.warn('Magic-link send failed:', err));
                 } else {
                     conn.send({ type: 'MAGIC_FILE_ERROR', message: 'File not found or access denied.' });
                 }
@@ -3319,17 +3748,33 @@ async function initHost() {
                 }
                 return;
             } else if (data.type === 'WHISPER_RELAY' && conn.isAuthenticated) {
+                if (!data.enc && peerRequiresE2EE(conn.peer)) return;
                 data.fromId = conn.peer;
                 if (conn.profile) {
                     data.fromAlias = conn.profile.name || data.fromAlias;
                     data.fromColor = conn.profile.color || data.fromColor;
                 }
+                let plainMsg = data.msg;
+                if (data.enc) {
+                    try {
+                        plainMsg = new TextDecoder().decode(await decryptE2EEWhenReady(conn.peer, data.enc));
+                    } catch (e) {
+                        console.warn('E2EE whisper relay decrypt failed:', e);
+                        return;
+                    }
+                }
+                if (typeof plainMsg !== 'string' || !plainMsg) return;
                 if (data.targetId === (peer ? peer.id : null)) {
-                    handleWhisper(data);
+                    handleWhisper({ ...data, msg: plainMsg });
                 } else {
                     const target = connections.find(c => c.peer === data.targetId && c.open && c.isAuthenticated);
                     if (target) {
-                        safeSend(target, { type: 'WHISPER', fromId: conn.peer, fromAlias: data.fromAlias, fromColor: data.fromColor, msg: data.msg });
+                        const targetKey = await waitForEcdhKey(target.peer, 12000);
+                        if (!targetKey) return;
+                        const reenc = await encryptE2EE(target.peer, plainMsg);
+                        if (reenc) {
+                            safeSend(target, { type: 'WHISPER', fromId: conn.peer, fromAlias: data.fromAlias, fromColor: data.fromColor, msg: '', enc: reenc });
+                        }
                     }
                 }
             } else if (data.type === 'ARCADE_RELAY' && conn.isAuthenticated) {
@@ -3392,13 +3837,15 @@ async function initHost() {
             } else if (data.type === 'PAD_TAB_CREATE' && conn.isAuthenticated) {
                 if (!conn.permissions || !conn.permissions.scratchpad) return;
                 if (typeof nativePadState !== 'undefined' && nativePadState.isLocked) return;
-                if (data.file && typeof nativePadState !== 'undefined' && !nativePadState.files.some(f => f.id === data.file.id)) {
-                    nativePadState.files.push(data.file);
+                const safePadFile = sanitizePadFile(data.file);
+                if (safePadFile && typeof nativePadState !== 'undefined' && !nativePadState.files.some(f => f.id === safePadFile.id)) {
+                    nativePadState.files.push(safePadFile);
                     if (typeof renderPadTabs === 'function') renderPadTabs();
                     if (typeof saveNativePadState === 'function') saveNativePadState();
+                    const safePayload = { type: 'PAD_TAB_CREATE', file: safePadFile };
                     connections.forEach(c => {
                         if (c.peer !== conn.peer && c !== conn && c.open && c.isAuthenticated && c.permissions && c.permissions.scratchpad) {
-                            safeSend(c, data);
+                            safeSend(c, safePayload);
                         }
                     });
                 }
@@ -3462,11 +3909,21 @@ async function initHost() {
                     }
                 });
             } else if ((data.type === 'WATCH_PARTY_START' || data.type === 'WATCH_PARTY_SYNC' || data.type === 'WATCH_PARTY_REACT') && conn.isAuthenticated) {
+                const wpFileId = data.fileId || (typeof watchPartyFileId !== 'undefined' ? watchPartyFileId : null);
+                const wpNode = wpFileId ? vfs.findNode(wpFileId) : null;
+                if (data.type === 'WATCH_PARTY_START' || data.type === 'WATCH_PARTY_SYNC') {
+                    if (!wpNode || wpNode.type !== 'file' || !isNodeAuthorizedForConnection(wpNode, conn)) {
+                        if (data.type === 'WATCH_PARTY_START') {
+                            showToast('Watch Party denied: file is locked or unauthorized.', 'warning');
+                        }
+                        return;
+                    }
+                }
                 if (typeof handleIncomingWatchPartyMessage === 'function') {
                     handleIncomingWatchPartyMessage(data, conn);
                 }
                 connections.forEach(c => {
-                    if (c.peer !== conn.peer && c !== conn && c.open && c.isAuthenticated) {
+                    if (c.peer !== conn.peer && c !== conn && c.open && c.isAuthenticated && (!wpNode || isNodeAuthorizedForConnection(wpNode, c))) {
                         safeSend(c, data);
                     }
                 });
@@ -3547,8 +4004,11 @@ async function initHost() {
                 });
             } else if (data.type === 'WHITEBOARD_STAMP' && conn.isAuthenticated) {
                 if (!conn.permissions || !conn.permissions.whiteboard) return;
+                const safeStampImg = sanitizeWhiteboardImageUrl(data.image);
+                if (!safeStampImg) return;
+                data.image = safeStampImg;
                 if (typeof stampImageOnWhiteboard === 'function' && wbCanvas) {
-                    stampImageOnWhiteboard(data.image, data.x, data.y, data.w, data.h, false);
+                    stampImageOnWhiteboard(safeStampImg, data.x, data.y, data.w, data.h, false);
                 }
                 connections.forEach(c => {
                     if (c.peer !== conn.peer && c !== conn && c.open && c.isAuthenticated && c.permissions && c.permissions.whiteboard) {
@@ -3605,14 +4065,17 @@ async function initHost() {
                 if (data.theme && typeof setWbTheme === 'function') {
                     setWbTheme(data.theme, false);
                 }
-                if (wbCtx && data.image) {
+                const safeSyncImg = data.image ? sanitizeWhiteboardImageUrl(data.image) : null;
+                if (data.image && !safeSyncImg) return;
+                if (safeSyncImg) data.image = safeSyncImg;
+                if (wbCtx && safeSyncImg) {
                     if (typeof initWbCanvasResolution === 'function') initWbCanvasResolution();
                     const img = new Image();
                     img.onload = () => {
                         wbCtx.clearRect(0, 0, wbCanvas.width, wbCanvas.height);
                         wbCtx.drawImage(img, 0, 0, wbCanvas.width, wbCanvas.height);
                     };
-                    img.src = data.image;
+                    img.src = safeSyncImg;
                 }
                 connections.forEach(c => {
                     if (c.peer !== conn.peer && c !== conn && c.open && c.isAuthenticated && c.permissions && c.permissions.whiteboard) {
@@ -3639,18 +4102,23 @@ async function initHost() {
                 intercomUsers.delete(conn.peer);
             } else if (data.type === 'PROFILE_UPDATE' && conn.isAuthenticated) {
                 const safeColor = typeof sanitizeCssColor === 'function' ? sanitizeCssColor(data.color) : data.color;
-                conn.profile = { name: data.name, color: safeColor, avatar: data.avatar };
+                conn.profile = { name: String(data.name || 'Guest').slice(0, 80), color: safeColor, avatar: sanitizeAvatarUrl(data.avatar) };
                 broadcastPeers();
                 if (!conn._hasAnnouncedJoin) {
                     conn._hasAnnouncedJoin = true;
-                    appendChatMessage('System', `${data.name} joined the network`, 'system', 'var(--text-muted)');
+                    const safeJoinName = conn.profile.name;
+                    appendChatMessage('System', `${safeJoinName} joined the network`, 'system', 'var(--text-muted)');
                     connections.forEach(c => {
-                        if (c.peer !== conn.peer && c !== conn && c.open && c.isAuthenticated) {
-                            safeSend(c, { type: 'CHAT_MSG', sender: 'System', text: `${data.name} joined the network`, color: 'var(--text-muted)' });
+                        if (c.peer !== conn.peer && c !== conn && c.open && c.isAuthenticated && (!c.permissions || c.permissions.chat !== false)) {
+                            safeSend(c, { type: 'CHAT_MSG', sender: 'System', text: `${safeJoinName} joined the network`, color: 'var(--text-muted)' });
                         }
                     });
                 }
             } else if (data.type === 'REQUEST_NATIVE_VAULT_ACCESS' && conn.isAuthenticated) {
+                if (!nativeVaultHandle) {
+                    safeSend(conn, { type: 'NATIVE_VAULT_ACCESS_DENIED' });
+                    return;
+                }
                 requestingGuestName.textContent = conn.profile ? conn.profile.name : 'Unknown Guest';
                 hostApprovalModal.classList.remove('hidden');
                 if (window._nativeVaultApproveHandler) btnApproveVault.removeEventListener('click', window._nativeVaultApproveHandler);
@@ -3658,11 +4126,16 @@ async function initHost() {
                 
                 const handleApprove = () => {
                     hostApprovalModal.classList.add('hidden');
-                    nativeVaultOTP = Math.floor(100000 + Math.random() * 900000).toString();
-                    hostOtpCode.textContent = nativeVaultOTP;
+                    const randArr = new Uint32Array(1);
+                    crypto.getRandomValues(randArr);
+                    const otpCode = String(100000 + (randArr[0] % 900000));
+                    nativeVaultOTP = { code: otpCode, peerId: conn.peer };
+                    conn.nativeOtpAttempts = 0;
+                    hostOtpCode.textContent = otpCode;
                     otpGuestName.textContent = conn.profile ? conn.profile.name : 'Guest';
                     
-                    const permission = document.querySelector('input[name="vault-permission"]:checked').value;
+                    const permEl = document.querySelector('input[name="vault-permission"]:checked');
+                    const permission = permEl ? permEl.value : 'read';
                     guestNativePermissions[conn.peer] = permission;
                     
                     hostOtpDisplayModal.classList.remove('hidden');
@@ -3673,7 +4146,7 @@ async function initHost() {
                 
                 const handleDeny = () => {
                     hostApprovalModal.classList.add('hidden');
-                    conn.send({ type: 'NATIVE_VAULT_ACCESS_DENIED' });
+                    safeSend(conn, { type: 'NATIVE_VAULT_ACCESS_DENIED' });
                     btnApproveVault.removeEventListener('click', handleApprove);
                     btnDenyVault.removeEventListener('click', handleDeny);
                 };
@@ -3686,17 +4159,20 @@ async function initHost() {
             } else if (data.type === 'SUBMIT_NATIVE_VAULT_OTP' && conn.isAuthenticated) {
                 conn.nativeOtpAttempts = (conn.nativeOtpAttempts || 0) + 1;
                 if (conn.nativeOtpAttempts > 5) {
-                    conn.send({ type: 'NATIVE_VAULT_AUTH_FAIL' });
+                    safeSend(conn, { type: 'NATIVE_VAULT_AUTH_FAIL' });
                     return;
                 }
-                if (data.folderId === 'native_root' && data.pin === nativeVaultOTP && nativeVaultOTP !== null) {
+                const validOtp = nativeVaultOTP && typeof nativeVaultOTP === 'object'
+                    && nativeVaultOTP.peerId === conn.peer
+                    && String(data.pin || '') === nativeVaultOTP.code;
+                if (data.folderId === 'native_root' && validOtp) {
                     conn.nativeOtpAttempts = 0;
                     conn.unlockedFolders.add('native_root');
-                    conn.send({ type: 'NATIVE_VAULT_AUTH_SUCCESS', folderId: 'native_root', permission: guestNativePermissions[conn.peer] });
-                    conn.send({ type: 'TREE', tree: vfs.getTree(conn.unlockedFolders) });
+                    safeSend(conn, { type: 'NATIVE_VAULT_AUTH_SUCCESS', folderId: 'native_root', permission: guestNativePermissions[conn.peer] });
+                    safeSend(conn, { type: 'TREE', tree: vfs.getTree(conn.unlockedFolders) });
                     nativeVaultOTP = null; 
                 } else {
-                    conn.send({ type: 'NATIVE_VAULT_AUTH_FAIL' });
+                    safeSend(conn, { type: 'NATIVE_VAULT_AUTH_FAIL' });
                 }
             } else if (data.type === 'FOLDER_AUTH_ATTEMPT' && conn.isAuthenticated) {
                 conn.folderAuthAttempts = conn.folderAuthAttempts || {};
@@ -3753,6 +4229,10 @@ async function initHost() {
                     sendFileInChunks(conn, 'zip-all', blob, 'local-cast-backup.zip', 'application/zip', 'ZIP_CHUNK');
                 });
             } else if (data.type === 'CLIENT_UPLOAD_CHUNK_START' && conn.isAuthenticated) {
+                if (peerRequiresE2EE(conn.peer) && data.e2ee !== true) {
+                    conn.send({ type: 'ALERT', message: 'Encrypted upload required.' });
+                    return;
+                }
                 if (conn.permissions && conn.permissions.upload) {
                     let targetNode = vfs.currentDir;
                     if (data.targetFolderId) {
@@ -3765,12 +4245,16 @@ async function initHost() {
                     }
                     const safeName = sanitizeFilename(data.name);
                     const safeThumb = sanitizeThumbnailUrl(data.thumbnail);
-                    incomingTransfers[data.id] = { peerId: conn.peer, chunks: [], received: 0, total: Math.max(1, Number(data.totalChunks) || 1), name: safeName, mime: data.mime, size: data.size || (data.totalChunks * CHUNK_SIZE), path: data.path, targetFolderId: data.targetFolderId, thumbnail: safeThumb };
+                    incomingTransfers[data.id] = { peerId: conn.peer, chunks: [], received: 0, total: Math.max(1, Number(data.totalChunks) || 1), e2ee: data.e2ee === true, name: safeName, mime: data.mime, size: data.size || (data.totalChunks * CHUNK_SIZE), path: data.path, targetFolderId: data.targetFolderId, thumbnail: safeThumb };
                     createTransferItem(data.id, safeName, 'download');
                 }
             } else if (data.type === 'CLIENT_UPLOAD_CHUNK' && conn.isAuthenticated) {
                 if (!conn.permissions || !conn.permissions.upload) return;
                 const transfer = incomingTransfers[data.id];
+                if (transfer && transfer.e2ee && !data.e2ee) {
+                    console.warn('Rejected unencrypted upload chunk for E2EE transfer:', data.id);
+                    return;
+                }
                 const chunkSize = data.chunk ? (data.chunk.byteLength || data.chunk.size || 0) : 0;
                 if (transfer && transfer.peerId === conn.peer && data.chunk && data.index >= 0 && data.index < transfer.total) {
                     if (transfer.chunks[data.index] === undefined) {
@@ -3895,54 +4379,78 @@ async function initHost() {
                 }
             } else if (data.type === 'BURN_CONSUMED' && conn.isAuthenticated) {
                 const node = vfs.findNode(data.fileId);
-                if (node && isNodeAuthorizedForConnection(node, conn)) {
+                if (node && isNodeAuthorizedForConnection(node, conn) && claimBurnDelivery(conn, data.fileId)) {
                     consumeBurnNodeOnHost(data.fileId);
                 }
             } else if (data.type === 'CLIENT_MOVE_NODE' && conn.isAuthenticated) {
                 if (conn.permissions && (conn.permissions.delete || conn.permissions.edit)) {
                     const node = vfs.findNode(data.id);
                     const target = vfs.findNode(data.targetFolderId);
+                    const findSecurityBoundary = (n) => {
+                        let cur = n;
+                        while (cur && cur.id !== 'root') {
+                            if (cur.isNativeRoot || cur.isNative || cur.isVault || cur.isNuclear || cur.isLocked || cur.password) return cur.id;
+                            cur = cur.parent;
+                        }
+                        return 'root';
+                    };
+                    const isNativeNode = (n) => {
+                        let cur = n;
+                        while (cur) { if (cur.isNative || cur.isNativeRoot) return true; cur = cur.parent; }
+                        return false;
+                    };
                     if (node && target && isNodeAuthorizedForConnection(node, conn) && isNodeAuthorizedForConnection(target, conn)) {
-                        if (moveNode(data.id, data.targetFolderId)) {
+                        if (isNativeNode(node) || isNativeNode(target)) {
+                            safeSend(conn, { type: 'ALERT', message: 'Move failed: Native Vault items cannot be moved via P2P.' });
+                        } else if (findSecurityBoundary(node.parent || node) !== findSecurityBoundary(target)) {
+                            safeSend(conn, { type: 'ALERT', message: 'Move failed: Cannot move items across Vault or locked folder boundaries.' });
+                        } else if (moveNode(data.id, data.targetFolderId)) {
                             saveVFSToDB();
                             renderHostExplorer();
                             broadcastTree();
                         } else {
-                            conn.send({ type: 'ALERT', message: 'Move failed: Invalid node or target.' });
+                            safeSend(conn, { type: 'ALERT', message: 'Move failed: Invalid node or target.' });
                         }
                     } else {
-                        conn.send({ type: 'ALERT', message: 'Move failed: Target or source is locked or unauthorized.' });
+                        safeSend(conn, { type: 'ALERT', message: 'Move failed: Target or source is locked or unauthorized.' });
                     }
                 } else {
-                    conn.send({ type: 'ALERT', message: 'Move failed: No move/edit permission on Host.' });
+                    safeSend(conn, { type: 'ALERT', message: 'Move failed: No move/edit permission on Host.' });
                 }
             } else if (data.type === 'CLIENT_RENAME_NODE' && conn.isAuthenticated) {
                 if (conn.permissions && (conn.permissions.delete || conn.permissions.edit)) {
                     const node = vfs.findNode(data.id);
-                    if (node && !node.isLocked && isNodeAuthorizedForConnection(node, conn)) {
+                    const isNative = !!(node && (node.isNative || node.isNativeRoot || (node.parent && node.parent.isNative)));
+                    if (isNative && guestNativePermissions[conn.peer] !== 'write') {
+                        safeSend(conn, { type: 'ALERT', message: 'Rename failed: Read-only access to Native Vault.' });
+                    } else if (node && !node.isLocked && !node.isNativeRoot && isNodeAuthorizedForConnection(node, conn)) {
                         node.name = sanitizeFilename(data.newName);
                         saveVFSToDB();
                         renderHostExplorer();
                         broadcastTree();
                     } else {
-                        conn.send({ type: 'ALERT', message: 'Rename failed: Node not found or locked.' });
+                        safeSend(conn, { type: 'ALERT', message: 'Rename failed: Node not found or locked.' });
                     }
                 } else {
-                    conn.send({ type: 'ALERT', message: 'Rename failed: No edit permission on Host.' });
+                    safeSend(conn, { type: 'ALERT', message: 'Rename failed: No edit permission on Host.' });
                 }
             } else if (data.type === 'CLIENT_CREATE_FOLDER' && conn.isAuthenticated) {
                 if (conn.permissions && conn.permissions.upload) {
-                    let target = vfs.currentDir;
+                    let target = vfs.root;
                     if (data.targetFolderId) {
                         const found = vfs.findNode(data.targetFolderId);
                         if (found && found.type === 'folder') target = found;
                     }
-                    if (data.name && typeof data.name === 'string' && isNodeAuthorizedForConnection(target, conn)) {
+                    let inNative = false;
+                    for (let cur = target; cur; cur = cur.parent) { if (cur.isNative || cur.isNativeRoot) { inNative = true; break; } }
+                    if (inNative) {
+                        safeSend(conn, { type: 'ALERT', message: 'Folder creation inside Native Vault is not supported remotely.' });
+                    } else if (data.name && typeof data.name === 'string' && isNodeAuthorizedForConnection(target, conn)) {
                         const parts = data.name.split('/').map(p => sanitizeFilename(p.trim())).filter(p => p && p !== '.' && p !== '..');
                         let changed = false;
                         for (const folderName of parts) {
                             if (!isNodeAuthorizedForConnection(target, conn)) break;
-                            let existing = target.children.find(c => c.type === 'folder' && c.name === folderName);
+                            let existing = target.children.find(c => c.type === 'folder' && c.name === folderName && !c.isHidden);
                             if (!existing) {
                                 existing = vfs.addNode(target, { name: folderName, type: 'folder', children: [] });
                                 changed = true;
@@ -3978,14 +4486,19 @@ async function initHost() {
                         broadcastTree();
                     }
                 } else {
-                    conn.send({ type: 'ALERT', message: 'Action failed: No upload or edit permission.' });
+                    safeSend(conn, { type: 'ALERT', message: 'Action failed: No upload or edit permission.' });
                 }
             } else if (data.type === 'NUCLEAR_VOTE' && conn.isAuthenticated) {
                 handleNuclearVote(data.folderId, conn.peer, data.pin);
             } else if (data.type === 'CLIENT_DELETE_NODE' && conn.isAuthenticated) {
                 if (conn.permissions && conn.permissions.delete) {
                     const node = vfs.findNode(data.id);
-                    if (node && node.parent && !node.isLocked && !node.parent.isLocked && isNodeAuthorizedForConnection(node, conn)) {
+                    const isNative = !!(node && (node.isNative || node.isNativeRoot || (node.parent && node.parent.isNative)));
+                    if (isNative && guestNativePermissions[conn.peer] !== 'write') {
+                        safeSend(conn, { type: 'ALERT', message: 'Delete failed: Read-only access to Native Vault.' });
+                    } else if (node && node.parent && !node.isLocked && !node.parent.isLocked && !node.isNativeRoot && isNodeAuthorizedForConnection(node, conn)) {
+                        const fileItems = typeof collectSubtreeFileIds === 'function' ? collectSubtreeFileIds(node) : [];
+                        if (typeof purgeSwarmCacheForFileIds === 'function' && fileItems.length) purgeSwarmCacheForFileIds(fileItems);
                         node.parent.children = node.parent.children.filter(c => c.id !== data.id);
                         saveVFSToDB();
                         renderHostExplorer();
@@ -3993,12 +4506,12 @@ async function initHost() {
                     }
                 }
             } else if (data.type === 'TEXT_EDIT_SYNC' && conn.isAuthenticated) {
-                if (conn.permissions && conn.permissions.edit) {
+                if (conn.permissions && conn.permissions.edit && typeof data.text === 'string') {
                     const node = vfs.findNode(data.fileId);
-                    if (node && node.type === 'file' && !node.isLocked && isNodeAuthorizedForConnection(node, conn)) {
+                    if (node && node.type === 'file' && !node.isLocked && !node.isNative && isNodeAuthorizedForConnection(node, conn)) {
                         const plainBlob = new Blob([data.text], { type: 'text/plain' });
-                        node.size = plainBlob.size;
                         if (!node.isEncrypted) {
+                            node.size = plainBlob.size;
                             node.fileObj = new File([plainBlob], node.name, { type: 'text/plain' });
                         }
                         if (node._textSyncTimer) clearTimeout(node._textSyncTimer);
@@ -4009,18 +4522,24 @@ async function initHost() {
                             if (node.isEncrypted) {
                                 let vaultDir = node.parent;
                                 while (vaultDir && !vaultDir.isVault && vaultDir.parent) vaultDir = vaultDir.parent;
-                                if (vaultDir && vaultDir.isVault) {
-                                    const pass = unlockedVaults[vaultDir.id] || vaultDir.password;
-                                    if (pass) {
-                                        const buffer = await fileBlob.arrayBuffer();
-                                        const encData = await encryptFile(buffer, pass, node.salt);
-                                        fileBlob = new Blob([encData.encrypted], { type: 'text/plain' });
-                                        node.iv = encData.iv;
-                                        node.salt = encData.salt;
-                                    }
+                                const pass = (vaultDir && vaultDir.isVault) ? (unlockedVaults[vaultDir.id] || vaultDir.password) : null;
+                                if (!pass) {
+                                    console.warn('Skipping encrypted TEXT_EDIT_SYNC save: vault key unavailable');
+                                    return;
+                                }
+                                try {
+                                    const buffer = await fileBlob.arrayBuffer();
+                                    const encData = await encryptFile(buffer, pass, node.salt);
+                                    fileBlob = new Blob([encData.encrypted], { type: 'text/plain' });
+                                    node.iv = encData.iv;
+                                    node.salt = encData.salt;
+                                } catch (encErr) {
+                                    console.warn('Encrypted TEXT_EDIT_SYNC encryption failed:', encErr);
+                                    return;
                                 }
                             }
                             node.fileObj = new File([fileBlob], node.name, { type: 'text/plain' });
+                            node.size = fileBlob.size;
                             await saveVFSToDB();
                             broadcastTree();
                             renderHostExplorer();
@@ -4043,21 +4562,48 @@ async function initHost() {
                 }
             } else if (data.type === 'JUKEBOX_REQUEST_SYNC' && conn.isAuthenticated) {
                 if (typeof currentJukeboxFileId !== 'undefined' && currentJukeboxFileId) {
-                    const curTime = (typeof jukeboxPlayer !== 'undefined' && jukeboxPlayer) ? jukeboxPlayer.currentTime : 0;
-                    safeSend(conn, { type: 'JUKEBOX_SYNC', fileId: currentJukeboxFileId, time: curTime });
+                    const jukeNode = vfs.findNode(currentJukeboxFileId);
+                    if (jukeNode && isNodeAuthorizedForConnection(jukeNode, conn)) {
+                        const curTime = (typeof jukeboxPlayer !== 'undefined' && jukeboxPlayer) ? jukeboxPlayer.currentTime : 0;
+                        safeSend(conn, { type: 'JUKEBOX_SYNC', fileId: currentJukeboxFileId, time: curTime });
+                    }
                 }
             }
         });
         
         const handlePeerDisconnect = () => {
+            if (conn._disconnectHandled) return;
+            conn._disconnectHandled = true;
             logRoomActivity(`Peer disconnected (${conn.peer.slice(-8)})`, 'warning');
             connections = connections.filter(c => c !== conn);
-            if (typeof intercomUsers !== 'undefined') intercomUsers.delete(conn.peer);
-            if (typeof cleanupAudio === 'function') cleanupAudio(conn.peer);
-            if (typeof peerEcdhSharedKeys !== 'undefined') peerEcdhSharedKeys.delete(conn.peer);
-            if (typeof guestNativePermissions !== 'undefined') delete guestNativePermissions[conn.peer];
+            const hasAnotherActiveConn = connections.some(c => c.peer === conn.peer && c.open);
+            if (!hasAnotherActiveConn) {
+                if (typeof intercomUsers !== 'undefined') intercomUsers.delete(conn.peer);
+                if (typeof cleanupAudio === 'function') cleanupAudio(conn.peer);
+                if (typeof peerEcdhSharedKeys !== 'undefined') peerEcdhSharedKeys.delete(conn.peer);
+                if (typeof peerEcdhPublicKeys !== 'undefined') peerEcdhPublicKeys.delete(conn.peer);
+                if (typeof e2eeCapablePeers !== 'undefined') e2eeCapablePeers.delete(conn.peer);
+                if (typeof guestNativePermissions !== 'undefined') delete guestNativePermissions[conn.peer];
+                if (nativeVaultOTP && typeof nativeVaultOTP === 'object' && nativeVaultOTP.peerId === conn.peer) {
+                    nativeVaultOTP = null;
+                }
+                if (typeof activeNuclearVotes !== 'undefined' && activeNuclearVotes) {
+                    Object.keys(activeNuclearVotes).forEach(fid => {
+                        if (activeNuclearVotes[fid] && activeNuclearVotes[fid].delete(conn.peer)) {
+                            const fNode = vfs.findNode(fid);
+                            if (fNode) broadcastNuclearUpdate(fid, activeNuclearVotes[fid].size, fNode.nuclearVotesRequired);
+                        }
+                        const voteKey = fid + '_' + conn.peer;
+                        if (typeof nuclearVoteTimers !== 'undefined' && nuclearVoteTimers[voteKey]) {
+                            clearTimeout(nuclearVoteTimers[voteKey]);
+                            delete nuclearVoteTimers[voteKey];
+                        }
+                    });
+                }
+            }
+            refreshE2eeBadge();
             if (typeof swarmBitfields !== 'undefined') {
-                for (const key of swarmBitfields.keys()) {
+                for (const key of Array.from(swarmBitfields.keys())) {
                     if (key.startsWith(`${conn.peer}:`)) swarmBitfields.delete(key);
                 }
             }
@@ -4197,7 +4743,7 @@ function broadcastPeers() {
         id: (peer ? peer.id : 'host'),
         alias: (typeof getMyAlias === 'function' ? getMyAlias() : 'HOST'),
         color: '#39ff14',
-        avatar: localStorage.getItem('localcast_avatar') || 'hat-logo.png'
+        avatar: sanitizeAvatarUrl(localStorage.getItem('localcast_avatar')) || 'hat-logo.png'
     };
     connections.forEach(c => {
         if (c.open && c.isAuthenticated) c.send({ type: 'PEER_LIST', peers, host: hostInfo });
@@ -4248,6 +4794,9 @@ async function generateZipBlob(targetConn = null) {
             if (targetConn && !isNodeAuthorizedForConnection(child, targetConn)) {
                 continue; // Skip unauthorized files or locked folders for guest download
             }
+            if (targetConn && (child.isBurn || child.burnMaxDownloads || child.burnExpiresAt)) {
+                continue; // Never bypass Burn-After-Download counters via bulk ZIP download
+            }
             if (!targetConn && child.isHidden && !hostRevealDeadDrops) {
                 continue;
             }
@@ -4270,6 +4819,13 @@ async function generateZipBlob(targetConn = null) {
 }
 
 function setupHostActions() {
+    const btnCopyUrl = document.getElementById('btn-copy-url');
+    if (btnCopyUrl) {
+        // Attach this before the PeerJS open event so Copy works as soon as the
+        // share modal is usable, instead of remaining a dead button while connecting.
+        btnCopyUrl.addEventListener('click', () => copyHostShareUrl(btnCopyUrl));
+    }
+
     if (btnShareServer) {
         btnShareServer.addEventListener('click', () => {
             if (shareModal) shareModal.classList.remove('hidden');
@@ -4791,7 +5347,7 @@ function configureContextMenuForTarget(node, isHost) {
     // 3. Magic Link (Host files only)
     const ctxMagicLinkEl = document.getElementById('ctx-magic-link');
     if (ctxMagicLinkEl) {
-        ctxMagicLinkEl.style.display = (isHost && isFile) ? 'flex' : 'none';
+        ctxMagicLinkEl.style.display = (isHost && isFile && !hostPassword) ? 'flex' : 'none';
     }
 
     // 4. Lock / Unlock (Host folders only)
@@ -5102,27 +5658,31 @@ function renderHostExplorer() {
                     if (window._activeHostVaultUnlock) {
                         btnConfirmVaultPassword.removeEventListener('click', window._activeHostVaultUnlock);
                     }
+                    if (window._activeHostVaultUnlockClose) {
+                        btnCloseVaultModal.removeEventListener('click', window._activeHostVaultUnlockClose);
+                    }
+                    const handleCloseUnlock = () => {
+                        btnConfirmVaultPassword.removeEventListener('click', handleUnlock);
+                        btnCloseVaultModal.removeEventListener('click', handleCloseUnlock);
+                        window._activeHostVaultUnlock = null;
+                        window._activeHostVaultUnlockClose = null;
+                        vaultPasswordModal.classList.add('hidden');
+                    };
                     const handleUnlock = async () => {
                         const pass = vaultPasswordInput.value;
                         if (!pass) return await cyberAlert("Password required to access this folder", "FOLDER LOCKED", true);
                         if (child.password && pass !== child.password && pass.trim() !== child.password) {
                             return await cyberAlert("Incorrect password. Access denied.", "ACCESS DENIED", true);
                         }
-                        btnConfirmVaultPassword.removeEventListener('click', handleUnlock);
-                        window._activeHostVaultUnlock = null;
-                        vaultPasswordModal.classList.add('hidden');
-                        
-                        unlockedVaults[child.id] = pass;
+                        handleCloseUnlock();
+                        unlockedVaults[child.id] = (pass === child.password) ? pass : pass.trim();
                         navigateHostExplorer(child);
                         broadcastTree();
                     };
                     window._activeHostVaultUnlock = handleUnlock;
+                    window._activeHostVaultUnlockClose = handleCloseUnlock;
                     btnConfirmVaultPassword.addEventListener('click', handleUnlock);
-                    btnCloseVaultModal.addEventListener('click', () => {
-                        btnConfirmVaultPassword.removeEventListener('click', handleUnlock);
-                        window._activeHostVaultUnlock = null;
-                        vaultPasswordModal.classList.add('hidden');
-                    }, { once: true });
+                    btnCloseVaultModal.addEventListener('click', handleCloseUnlock);
                 } else {
                     navigateHostExplorer(child);
                 }
@@ -5309,6 +5869,7 @@ function setupSwarmPeerConnection(conn) {
     };
     const handleOpen = () => {
         pendingSwarmPeers.delete(conn.peer);
+        refreshE2eeBadge();
         if (activateSwarmPeerConnection(conn)) return;
         // PEER_LIST and NETWORK_MAP race on join. Give the host's authenticated
         // peer list a short window, then drop a connection that never appears.
@@ -5325,9 +5886,11 @@ function setupSwarmPeerConnection(conn) {
     if (conn.open) handleOpen();
     else conn.on('open', handleOpen);
 
-    conn.on('data', (data) => {
+    conn.on('data', async (data) => {
         if (!data || typeof data !== 'object') return;
+        if (!isSwarmPeerAuthorized(conn.peer)) return;
         if (data.type === 'ECDH_KEY_EXCHANGE') {
+            e2eeCapablePeers.add(conn.peer);
             handlePeerEcdhKey(conn.peer, data.publicKey).then(key => {
                 if (key && !conn._ecdhSent) {
                     conn._ecdhSent = true;
@@ -5336,7 +5899,19 @@ function setupSwarmPeerConnection(conn) {
             });
             return;
         }
-        if (!conn._swarmAuthorized || !isSwarmPeerAuthorized(conn.peer)) return;
+        if (!conn._swarmAuthorized) return;
+        if (data.type === 'SWARM_CHUNK_DATA' && !data.e2ee && data.chunk && peerRequiresE2EE(conn.peer)) {
+            console.warn('Rejected plaintext direct-swarm chunk from ECDH peer');
+            return;
+        }
+        if (data.type === 'SWARM_CHUNK_DATA' && data.e2ee && data.chunk) {
+            try {
+                data.chunk = await decryptE2EEWhenReady(conn.peer, { iv: data.iv, data: data.chunk });
+            } catch (e) {
+                console.warn('E2EE direct swarm chunk decrypt failed:', e);
+                return;
+            }
+        }
         if (data.type === 'SWARM_REQUEST_CHUNK') {
             handleGuestSwarmChunkRequest(conn, data.fileId, data.chunkIndex);
         } else if (data.type === 'SWARM_CHUNK_DATA') {
@@ -5353,38 +5928,57 @@ function setupSwarmPeerConnection(conn) {
         }
     });
 
-    conn.on('close', () => {
+    const cleanupSwarmConn = () => {
         stopAuthPoll();
         pendingSwarmPeers.delete(conn.peer);
-        swarmConnections = swarmConnections.filter(c => c.peer !== conn.peer);
-    });
+        swarmConnections = swarmConnections.filter(c => c !== conn);
+        const stillConnected = swarmConnections.some(c => c.peer === conn.peer && c.open);
+        if (!stillConnected) {
+            if (typeof peerEcdhSharedKeys !== 'undefined') peerEcdhSharedKeys.delete(conn.peer);
+            if (typeof peerEcdhPublicKeys !== 'undefined') peerEcdhPublicKeys.delete(conn.peer);
+            if (typeof e2eeCapablePeers !== 'undefined') e2eeCapablePeers.delete(conn.peer);
+            if (typeof swarmBitfields !== 'undefined') {
+                for (const key of Array.from(swarmBitfields.keys())) {
+                    if (key.startsWith(`${conn.peer}:`)) swarmBitfields.delete(key);
+                }
+            }
+        }
+        refreshE2eeBadge();
+    };
+    conn.on('close', cleanupSwarmConn);
     conn.on('error', (err) => {
         console.warn('Swarm peer error:', conn.peer, err);
-        stopAuthPoll();
-        pendingSwarmPeers.delete(conn.peer);
-        swarmConnections = swarmConnections.filter(c => c.peer !== conn.peer);
+        cleanupSwarmConn();
     });
 }
 
 function closeGuestSessionModalsForLock() {
     if (typeof closeContextMenu === 'function') { try { closeContextMenu(false); } catch(e) {} }
+    if (typeof closeHostMore === 'function') { try { closeHostMore(false); } catch(e) {} }
     if (typeof closeScratchpadModal === 'function') { try { closeScratchpadModal(); } catch(e) {} }
     else if (typeof scratchpadModal !== 'undefined' && scratchpadModal) scratchpadModal.classList.add('hidden');
     if (typeof closeBurnProtocolModal === 'function') { try { closeBurnProtocolModal(); } catch(e) {} }
+    if (typeof window.stopSwarmEmulator === 'function') { try { window.stopSwarmEmulator(); } catch(e) {} }
+    if (typeof window.exitCyberspace === 'function') { try { window.exitCyberspace(false); } catch(e) {} }
+    if (typeof pongState !== 'undefined' && pongState) {
+        pongState.active = false;
+        if (pongState.loopId) { cancelAnimationFrame(pongState.loopId); pongState.loopId = null; }
+    }
+    if (typeof isArcadeActive !== 'undefined') isArcadeActive = false;
     if (typeof setWatchPartyUIActive === 'function') { try { setWatchPartyUIActive(false); } catch(e) {} }
     if (typeof watchPartyFileId !== 'undefined') watchPartyFileId = null;
+    if (typeof stopJukeboxPlayback === 'function') { try { stopJukeboxPlayback(); } catch(e) {} }
+    else if (typeof jukeboxPlayer !== 'undefined' && jukeboxPlayer) {
+        try { jukeboxPlayer.pause(); } catch(e) {}
+        const jb = document.getElementById('cyber-jukebox');
+        if (jb) jb.classList.add('hidden');
+    }
 
+    revokeActiveMediaModalUrls();
     if (typeof mediaContainer !== 'undefined' && mediaContainer) {
-        const activeMediaEl = mediaContainer.querySelector('video, audio, img, iframe');
-        if (activeMediaEl && activeMediaEl.src && activeMediaEl.src.startsWith('blob:')) {
-            try { URL.revokeObjectURL(activeMediaEl.src); } catch(e) {}
-        }
         mediaContainer.innerHTML = '';
     }
-    if (typeof btnDownloadMedia !== 'undefined' && btnDownloadMedia && btnDownloadMedia.href && btnDownloadMedia.href.startsWith('blob:')) {
-        try { URL.revokeObjectURL(btnDownloadMedia.href); } catch(e) {}
-        btnDownloadMedia.removeAttribute('href');
-    }
+    if (typeof currentMediaNodeMeta !== 'undefined') currentMediaNodeMeta = null;
     if (typeof currentEditorFileId !== 'undefined') currentEditorFileId = null;
     if (typeof editorTextarea !== 'undefined' && editorTextarea) editorTextarea.value = '';
     if (typeof activePreviewFileId !== 'undefined') activePreviewFileId = null;
@@ -5396,12 +5990,15 @@ function closeGuestSessionModalsForLock() {
         'vault-password-modal', 'nuclear-vote-modal', 'guest-otp-entry-modal',
         'whisper-modal', 'radar-modal', 'radar-guest-modal', 'arcade-lobby-modal',
         'arcade-modal', 'call-setup-modal', 'incoming-call-modal', 'batch-move-modal',
-        'burn-protocol-modal', 'chat-sidebar'
+        'burn-protocol-modal', 'screenshare-modal', 'chat-sidebar', 'cli-terminal',
+        'cyberspace-overlay'
     ];
     modalsToHide.forEach(id => {
         const el = document.getElementById(id);
         if (el) el.classList.add('hidden');
     });
+    if (typeof clientSelectedNodes !== 'undefined' && clientSelectedNodes) clientSelectedNodes.clear();
+    if (typeof updateBatchBar === 'function') { try { updateBatchBar(); } catch(e) {} }
 }
 
 function revokeGuestSessionAccess() {
@@ -5588,7 +6185,7 @@ async function initClient() {
                 clientConnectionTimeout = null;
                 if (!hostConnection || !hostConnection.open) {
                     updateStatus('HOST OFFLINE', 'offline');
-                    showToast("Host room unavailable. Click 'START AS HOST' to begin your own session.");
+                    showToast("Host room unavailable. Check the room code and try again.");
                 }
             }, 7000);
 
@@ -5609,7 +6206,9 @@ async function initClient() {
                 }
                 updateStatus('CONNECTED TO HOST', 'online');
                 showToast("Connected to host mesh!");
+                showClientView();
                 sendEcdhHandshake(hostConnection);
+                refreshE2eeBadge();
             });
 
             hostConnection.on('error', () => {
@@ -5620,10 +6219,12 @@ async function initClient() {
                 updateStatus('CONNECTION FAILED', 'offline');
             });
         
-        hostConnection.on('data', (data) => {
+                hostConnection.on('data', async (data) => {
             if (!data || typeof data !== 'object') return;
+
             if (window.handlePluginMessage) window.handlePluginMessage(data);
             if (data.type === 'ECDH_KEY_EXCHANGE') {
+                e2eeCapablePeers.add(hostConnection.peer || roomCode);
                 handlePeerEcdhKey(hostConnection.peer || roomCode, data.publicKey).then(key => {
                     if (key && !hostConnection._ecdhSent) {
                         hostConnection._ecdhSent = true;
@@ -5631,7 +6232,32 @@ async function initClient() {
                     }
                 });
                 return;
-            } else if (data.type === 'SWARM_REQUEST_CHUNK') {
+            }
+            if ((data.type === 'FILE_CHUNK' || data.type === 'ZIP_CHUNK' || data.type === 'SWARM_CHUNK_DATA') && !data.e2ee && data.chunk && peerRequiresE2EE(hostConnection.peer)) {
+                console.warn('Rejected plaintext chunk from ECDH host');
+                return;
+            }
+            if ((data.type === 'FILE_CHUNK' || data.type === 'ZIP_CHUNK' || data.type === 'SWARM_CHUNK_DATA') && data.e2ee && data.chunk) {
+                try {
+                    data.chunk = await decryptE2EEWhenReady(hostConnection.peer, { iv: data.iv, data: data.chunk });
+                } catch (e) {
+                    console.warn('E2EE chunk decrypt failed from host:', e);
+                    return;
+                }
+            }
+            if (data.type === 'WHISPER' && !data.enc && peerRequiresE2EE(hostConnection.peer)) {
+                console.warn('Rejected plaintext whisper from ECDH host');
+                return;
+            }
+            if (data.type === 'WHISPER' && data.enc) {
+                try {
+                    data.msg = new TextDecoder().decode(await decryptE2EEWhenReady(hostConnection.peer, data.enc));
+                } catch (e) {
+                    console.warn('E2EE whisper decrypt failed from host:', e);
+                    return;
+                }
+            }
+            if (data.type === 'SWARM_REQUEST_CHUNK') {
                 handleGuestSwarmChunkRequest(hostConnection, data.fileId, data.chunkIndex, data.requesterPeer);
                 return;
             } else if (data.type === 'SWARM_CHUNK_DATA') {
@@ -5745,12 +6371,17 @@ async function initClient() {
                 
                 renderClientExplorer();
             } else if (data.type === 'FILE_CHUNK_START' || data.type === 'ZIP_CHUNK_START') {
-                incomingTransfers[data.id] = { chunks: [], received: 0, total: data.totalChunks, name: data.name, mime: data.mime, size: data.size || (data.totalChunks * CHUNK_SIZE), isEncrypted: data.isEncrypted, salt: data.salt, iv: data.iv };
+                if (peerRequiresE2EE(hostConnection.peer) && data.e2ee !== true) return;
+                incomingTransfers[data.id] = { chunks: [], received: 0, total: data.totalChunks, e2ee: data.e2ee === true, name: data.name, mime: data.mime, size: data.size || (data.totalChunks * CHUNK_SIZE), isEncrypted: data.isEncrypted, salt: data.salt, iv: data.iv };
                 createTransferItem(data.id, data.name, 'download');
                 const pct = document.getElementById(data.type === 'ZIP_CHUNK_START' ? 'client-progress-text' : 'preview-progress-text');
                 if (pct) pct.textContent = '0%';
             } else if (data.type === 'FILE_CHUNK' || data.type === 'ZIP_CHUNK') {
                 const transfer = incomingTransfers[data.id];
+                if (transfer && transfer.e2ee && !data.e2ee) {
+                    console.warn('Rejected unencrypted chunk for E2EE transfer:', data.id);
+                    return;
+                }
                 if (transfer && data.chunk && data.index >= 0 && data.index < transfer.total) {
                     const chunkLen = data.chunk.byteLength || data.chunk.size || 0;
                     if (transfer.chunks[data.index] === undefined) {
@@ -5848,8 +6479,10 @@ async function initClient() {
                 const prevWb = (typeof myPermissions !== 'undefined' && myPermissions) ? !!myPermissions.whiteboard : false;
                 const prevSp = (typeof myPermissions !== 'undefined' && myPermissions) ? !!myPermissions.scratchpad : false;
                 const prevCb = (typeof myPermissions !== 'undefined' && myPermissions) ? !!myPermissions.cyberboard : false;
-                myPermissions = data.permissions || {};
-                if (btnUploadFilesClient) btnUploadFilesClient.classList.toggle('hidden', !myPermissions.upload);
+                const prevNativeWrite = (typeof myPermissions !== 'undefined' && myPermissions) ? !!myPermissions.nativeVaultWrite : false;
+                myPermissions = Object.assign({}, data.permissions || {});
+                if (prevNativeWrite) myPermissions.nativeVaultWrite = true;
+                if (btnUploadFilesClient) btnUploadFilesClient.classList.toggle('hidden', !(myPermissions.upload || myPermissions.nativeVaultWrite));
                 if (btnUploadFolderClient) btnUploadFolderClient.classList.toggle('hidden', !myPermissions.upload);
                 if (btnChatToggle) btnChatToggle.classList.toggle('hidden', myPermissions.chat === false);
                 if (chatSidebar && myPermissions.chat === false) chatSidebar.classList.add('hidden');
@@ -6045,7 +6678,8 @@ async function initClient() {
                 if (data.theme && typeof setWbTheme === 'function') {
                     setWbTheme(data.theme, false);
                 }
-                if (wbCtx && data.image) {
+                const safeWbImg = data.image ? sanitizeWhiteboardImageUrl(data.image) : null;
+                if (wbCtx && safeWbImg) {
                     if (typeof initWbCanvasResolution === 'function') initWbCanvasResolution();
                     const img = new Image();
                     img.onload = () => {
@@ -6056,7 +6690,7 @@ async function initClient() {
                         wbUndoStack = [wbCanvas.toDataURL()];
                         wbRedoStack = [];
                     };
-                    img.src = data.image;
+                    img.src = safeWbImg;
                 }
             } else if (data.type === 'WHITEBOARD_DENIED') {
                 if (whiteboardModal && !whiteboardModal.classList.contains('hidden')) {
@@ -6069,18 +6703,21 @@ async function initClient() {
                 showToast("Host has not granted QuickPad permission.", "warning");
             } else if (data.type === 'PAD_FULL_SYNC') {
                 if (data.files && Array.isArray(data.files) && data.files.length > 0) {
-                    nativePadState.files = data.files;
-                    const keepExistingTab = nativePadState.activeFileId && data.files.some(f => f.id === nativePadState.activeFileId);
-                    nativePadState.activeFileId = keepExistingTab ? nativePadState.activeFileId : (data.activeFileId || data.files[0].id);
+                    const cleanFiles = data.files.map(sanitizePadFile).filter(Boolean);
+                    if (cleanFiles.length === 0) return;
+                    nativePadState.files = cleanFiles;
+                    const keepExistingTab = nativePadState.activeFileId && cleanFiles.some(f => f.id === nativePadState.activeFileId);
+                    nativePadState.activeFileId = keepExistingTab ? nativePadState.activeFileId : (data.activeFileId || cleanFiles[0].id);
                     nativePadState.isLocked = !!data.isLocked;
-                    if (data.presenceMap) {
-                        padPeerPresence = data.presenceMap;
-                        if (peer && peer.id) {
-                            delete padPeerPresence[peer.id];
-                        }
-                        delete padPeerPresence['guest'];
+                    if (data.presenceMap && typeof data.presenceMap === 'object') {
+                        const localNow = Date.now();
+                        padPeerPresence = {};
+                        Object.entries(data.presenceMap).forEach(([pid, p]) => {
+                            if (!p || (peer && pid === peer.id) || pid === 'guest') return;
+                            padPeerPresence[pid] = Object.assign({}, p, { lastSeen: localNow });
+                        });
                     }
-                    const active = (typeof getActivePadFile === 'function') ? getActivePadFile() : data.files[0];
+                    const active = (typeof getActivePadFile === 'function') ? getActivePadFile() : cleanFiles[0];
                     if (padEditor && active) {
                         padEditor.value = active.content || '';
                         padEditor.readOnly = nativePadState.isLocked;
@@ -6133,8 +6770,9 @@ async function initClient() {
                     }
                 }
             } else if (data.type === 'PAD_TAB_CREATE') {
-                if (data.file && typeof nativePadState !== 'undefined' && !nativePadState.files.some(f => f.id === data.file.id)) {
-                    nativePadState.files.push(data.file);
+                const safePadFile = sanitizePadFile(data.file);
+                if (safePadFile && typeof nativePadState !== 'undefined' && !nativePadState.files.some(f => f.id === safePadFile.id)) {
+                    nativePadState.files.push(safePadFile);
                     if (typeof renderPadTabs === 'function') renderPadTabs();
                 }
             } else if (data.type === 'PAD_TAB_RENAME') {
@@ -6160,8 +6798,13 @@ async function initClient() {
                     showToast("✨ Host reset the QuickPad workspace.", "info");
                 }
             } else if (data.type === 'PAD_PEERS_UPDATE') {
-                if (data.presenceMap && typeof padPeerPresence !== 'undefined') {
-                    padPeerPresence = data.presenceMap;
+                if (data.presenceMap && typeof data.presenceMap === 'object' && typeof padPeerPresence !== 'undefined') {
+                    const localNow = Date.now();
+                    padPeerPresence = {};
+                    Object.entries(data.presenceMap).forEach(([pid, p]) => {
+                        if (!p || (peer && pid === peer.id) || pid === 'guest') return;
+                        padPeerPresence[pid] = Object.assign({}, p, { lastSeen: localNow });
+                    });
                     if (typeof updatePadPresenceUI === 'function') updatePadPresenceUI();
                 }
             } else if (data.type === 'SCRATCHPAD_CLOSED') {
@@ -6210,11 +6853,27 @@ async function initClient() {
                 window.location.href = window.location.origin + window.location.pathname;
             } else if (data.type === 'PEER_LIST') {
                 activePeers = {};
-                data.peers.forEach(p => activePeers[p.id] = p);
-                if (data.host) window.hostPeerInfo = data.host;
+                const peerEntries = Array.isArray(data.peers) ? data.peers : [];
+                peerEntries.forEach(p => {
+                    if (!p || !p.id) return;
+                    activePeers[p.id] = {
+                        id: p.id,
+                        alias: String(p.alias || 'Guest').slice(0, 80),
+                        color: sanitizeCssColor(p.color || '#00f0ff'),
+                        avatar: sanitizeAvatarUrl(p.avatar)
+                    };
+                });
+                if (data.host && typeof data.host === 'object') {
+                    window.hostPeerInfo = {
+                        id: data.host.id,
+                        alias: String(data.host.alias || data.host.name || 'HOST').slice(0, 80),
+                        color: sanitizeCssColor(data.host.color || '#39ff14'),
+                        avatar: sanitizeAvatarUrl(data.host.avatar)
+                    };
+                }
                 // A peer removed by the host must not keep an already-open direct
                 // swarm channel. Close it now; per-request checks also revalidate.
-                const authorizedIds = new Set(data.peers.map(p => p.id));
+                const authorizedIds = new Set(Object.keys(activePeers));
                 swarmConnections.forEach(c => {
                     if (!authorizedIds.has(c.peer)) {
                         c._swarmAuthorized = false;
@@ -6236,7 +6895,8 @@ async function initClient() {
                 }
             } else if (data.type === 'WHISPER') {
                 handleWhisper(data);
-} else if (data.type === 'CHAT_MSG') {
+            } else if (data.type === 'CHAT_MSG') {
+                if (typeof myPermissions !== 'undefined' && myPermissions && myPermissions.chat === false) return;
                 appendChatMessage(data.sender, data.text, data.sender === 'System' ? 'system' : 'other', data.color);
             } else if (data.type === 'FILE_ADDED_TOAST') {
                 showToast(`New file: ${data.filename}`);
@@ -6289,13 +6949,15 @@ async function initClient() {
                 cyberAlert("The Host denied your request to access the Native Vault.", "ACCESS DENIED", true);
                 guestOtpEntryModal.classList.add('hidden');
             } else if (data.type === 'FOLDER_AUTH_SUCCESS') {
-                if (activeAuthFolderId) {
-                    const pass = folderPasswordInput ? folderPasswordInput.value.trim() : true;
+                const unlockedFolderId = data.folderId || activeAuthFolderId;
+                if (unlockedFolderId) {
+                    const rawPass = folderPasswordInput ? folderPasswordInput.value : '';
                     if (typeof clientUnlockedVaults !== 'undefined') {
-                        clientUnlockedVaults[activeAuthFolderId] = pass || true;
+                        clientUnlockedVaults[unlockedFolderId] = rawPass || true;
                     }
-                    autoEnterFolderId = activeAuthFolderId;
+                    autoEnterFolderId = unlockedFolderId;
                 }
+                activeAuthFolderId = null;
                 if (folderPasswordModal) folderPasswordModal.classList.add('hidden');
                 if (folderPasswordError) folderPasswordError.classList.add('hidden');
                 if (folderPasswordInput) folderPasswordInput.value = '';
@@ -6328,18 +6990,27 @@ async function initClient() {
                             activeSwarmDownloads.delete(fid);
                             failTransfer(fid, 'BURNED');
                         }
-                        if (activeMediaStreamDownloader && activeMediaStreamDownloader.fileId === fid) {
-                            try { activeMediaStreamDownloader.abort(); } catch (e) {}
-                            activeMediaStreamDownloader = null;
+                        if ((activeMediaStreamDownloader && activeMediaStreamDownloader.fileId === fid) || (typeof currentMediaNodeMeta !== 'undefined' && currentMediaNodeMeta && currentMediaNodeMeta.id === fid)) {
+                            if (activeMediaStreamDownloader && activeMediaStreamDownloader.fileId === fid) {
+                                try { activeMediaStreamDownloader.abort(); } catch (e) {}
+                                activeMediaStreamDownloader = null;
+                            }
+                            revokeActiveMediaModalUrls();
+                            if (typeof currentMediaNodeMeta !== 'undefined') currentMediaNodeMeta = null;
                             if (mediaModal) mediaModal.classList.add('hidden');
                             if (mediaContainer) mediaContainer.innerHTML = '';
                         }
                         if (activePreviewFileId === fid && previewModal) {
                             activePreviewFileId = null;
+                            if (btnDownloadDirect && btnDownloadDirect.href && btnDownloadDirect.href.startsWith('blob:')) {
+                                try { URL.revokeObjectURL(btnDownloadDirect.href); } catch (e) {}
+                                btnDownloadDirect.removeAttribute('href');
+                            }
                             previewModal.classList.add('hidden');
                         }
                         if (currentEditorFileId === fid && editorModal) {
                             currentEditorFileId = null;
+                            if (editorTextarea) editorTextarea.value = '';
                             editorModal.classList.add('hidden');
                         }
                         if (activeBurnModalTargetId === fid && burnProtocolModal) {
@@ -6348,7 +7019,11 @@ async function initClient() {
                         if (incomingTransfers && incomingTransfers[fid]) {
                             delete incomingTransfers[fid];
                         }
+                        if (typeof clientSelectedNodes !== 'undefined' && clientSelectedNodes) {
+                            clientSelectedNodes.delete(fid);
+                        }
                     });
+                    if (typeof updateBatchBar === 'function') updateBatchBar();
                 }
                 if (data.nodeName) {
                     showToast(`🔥 "${data.nodeName}" self-destructed (${data.reason || 'Burn Protocol'}).`);
@@ -6369,12 +7044,26 @@ async function initClient() {
                 clearTimeout(clientConnectionTimeout);
                 clientConnectionTimeout = null;
             }
-            isClientAuthenticated = false;
+            if (typeof peerEcdhSharedKeys !== 'undefined' && hostConnection && hostConnection.peer) {
+                peerEcdhSharedKeys.delete(hostConnection.peer);
+                if (typeof peerEcdhPublicKeys !== 'undefined') peerEcdhPublicKeys.delete(hostConnection.peer);
+                if (typeof e2eeCapablePeers !== 'undefined') e2eeCapablePeers.delete(hostConnection.peer);
+            }
             if (isServerBurned || isBurnSequenceActive) {
                 triggerBurnSequence();
                 return;
             }
+            closeGuestSessionModalsForLock();
+            revokeGuestSessionAccess();
+            clientVFS = null;
+            clientCurrentDir = null;
+            clientUnlockedVaults = {};
+            clientNuclearUnlocked = new Set();
+            clientSelectedNodes.clear();
+            if (typeof updateBatchBar === 'function') updateBatchBar();
+            refreshE2eeBadge();
             updateStatus('HOST DISCONNECTED', 'offline');
+            showGuestView();
         });
     });
     }
@@ -6731,34 +7420,7 @@ function renderClientExplorer() {
                 if (child.isNuclear && !child.isUnlocked) {
                     openNuclearModal(child);
                 } else if (child.isNativeRoot && !child.isUnlocked) {
-                    hostConnection.send({ type: 'REQUEST_NATIVE_VAULT_ACCESS' });
-                    guestOtpEntryModal.classList.remove('hidden');
-                    guestOtpInput.value = '';
-                    
-                    if (window._activeGuestOtpSubmit) btnSubmitGuestOtp.removeEventListener('click', window._activeGuestOtpSubmit);
-                    if (window._activeGuestOtpClose) btnCloseGuestOtp.removeEventListener('click', window._activeGuestOtpClose);
-
-                    const handleGuestOtpSubmit = () => {
-                        const pin = guestOtpInput.value;
-                        if (!pin) return;
-                        hostConnection.send({ type: 'SUBMIT_NATIVE_VAULT_OTP', pin: pin, folderId: child.id });
-                        guestOtpEntryModal.classList.add('hidden');
-                        btnSubmitGuestOtp.removeEventListener('click', handleGuestOtpSubmit);
-                        btnCloseGuestOtp.removeEventListener('click', handleGuestOtpClose);
-                        window._activeGuestOtpSubmit = null;
-                        window._activeGuestOtpClose = null;
-                    };
-                    const handleGuestOtpClose = () => {
-                        guestOtpEntryModal.classList.add('hidden');
-                        btnSubmitGuestOtp.removeEventListener('click', handleGuestOtpSubmit);
-                        btnCloseGuestOtp.removeEventListener('click', handleGuestOtpClose);
-                        window._activeGuestOtpSubmit = null;
-                        window._activeGuestOtpClose = null;
-                    };
-                    window._activeGuestOtpSubmit = handleGuestOtpSubmit;
-                    window._activeGuestOtpClose = handleGuestOtpClose;
-                    btnSubmitGuestOtp.addEventListener('click', handleGuestOtpSubmit);
-                    btnCloseGuestOtp.addEventListener('click', handleGuestOtpClose);
+                    openGuestNativeVaultOtpModal(child.id);
                 } else if ((child.isVault || child.isLocked || child.hasPassword || child.password || child.isSecured) && !child.isUnlocked) {
                     activeAuthFolderId = child.id;
                     if (folderPasswordInput) folderPasswordInput.value = '';
@@ -6861,6 +7523,36 @@ function renderClientExplorer() {
 }
 
 
+function openGuestNativeVaultOtpModal(folderId) {
+    if (!hostConnection || !hostConnection.open || !guestOtpEntryModal || !btnSubmitGuestOtp || !btnCloseGuestOtp) return;
+    hostConnection.send({ type: 'REQUEST_NATIVE_VAULT_ACCESS' });
+    guestOtpEntryModal.classList.remove('hidden');
+    if (guestOtpInput) guestOtpInput.value = '';
+    if (window._activeGuestOtpSubmit) btnSubmitGuestOtp.removeEventListener('click', window._activeGuestOtpSubmit);
+    if (window._activeGuestOtpClose) btnCloseGuestOtp.removeEventListener('click', window._activeGuestOtpClose);
+
+    const cleanup = () => {
+        guestOtpEntryModal.classList.add('hidden');
+        btnSubmitGuestOtp.removeEventListener('click', handleGuestOtpSubmit);
+        btnCloseGuestOtp.removeEventListener('click', handleGuestOtpClose);
+        window._activeGuestOtpSubmit = null;
+        window._activeGuestOtpClose = null;
+    };
+    const handleGuestOtpSubmit = () => {
+        const pin = guestOtpInput ? guestOtpInput.value : '';
+        if (!pin) return;
+        if (hostConnection && hostConnection.open) {
+            hostConnection.send({ type: 'SUBMIT_NATIVE_VAULT_OTP', pin, folderId });
+        }
+        cleanup();
+    };
+    const handleGuestOtpClose = () => cleanup();
+    window._activeGuestOtpSubmit = handleGuestOtpSubmit;
+    window._activeGuestOtpClose = handleGuestOtpClose;
+    btnSubmitGuestOtp.addEventListener('click', handleGuestOtpSubmit);
+    btnCloseGuestOtp.addEventListener('click', handleGuestOtpClose);
+}
+
 async function triggerDownload(fileData, name, mime, fileId = null) {
     if (name === 'local-cast-backup.zip') {
         clientDownloading.classList.add('hidden');
@@ -6902,8 +7594,12 @@ async function triggerDownload(fileData, name, mime, fileId = null) {
                         lowerName.endsWith('.png') || lowerName.endsWith('.jpg') || lowerName.endsWith('.jpeg') || lowerName.endsWith('.gif');
         const isText = lowerName.endsWith('.txt') || lowerName.endsWith('.md');
         
+        if (btnDownloadDirect && btnDownloadDirect.href && btnDownloadDirect.href.startsWith('blob:')) {
+            try { URL.revokeObjectURL(btnDownloadDirect.href); } catch (e) {}
+        }
         if (isPdf) {
-            const url = URL.createObjectURL(fileData);
+            const safeDownloadBlob = new Blob([fileData], { type: 'application/pdf' });
+            const url = URL.createObjectURL(safeDownloadBlob);
             btnDownloadDirect.href = url;
             btnDownloadDirect.download = name;
             btnDownloadDirect.classList.remove('hidden');
@@ -6912,11 +7608,22 @@ async function triggerDownload(fileData, name, mime, fileId = null) {
                 btnStreamDirect.classList.remove('hidden');
                 btnStreamDirect.style.display = "block";
                 btnStreamDirect.textContent = "📄 OPEN PDF VIEWER";
-                btnStreamDirect.onclick = () => {
+                btnStreamDirect.onclick = async () => {
+                    const viewerUrl = await createSafePdfBlobUrl(fileData);
+                    if (!viewerUrl) {
+                        await cyberAlert("Blocked inline preview: file does not have a valid PDF header. Use Direct Download if you trust this file.", "PDF PREVIEW BLOCKED", true);
+                        return;
+                    }
+                    if (btnDownloadDirect && btnDownloadDirect.href && btnDownloadDirect.href.startsWith('blob:')) {
+                        try { URL.revokeObjectURL(btnDownloadDirect.href); } catch (e) {}
+                        btnDownloadDirect.removeAttribute('href');
+                    }
                     previewModal.classList.add('hidden');
                     activePreviewFileId = null;
-                    const viewerUrl = URL.createObjectURL(fileData);
                     openPdfInMediaModal(viewerUrl, name);
+                    if (typeof currentMediaNodeMeta !== 'undefined') {
+                        currentMediaNodeMeta = { id: fileId, name, mime: 'application/pdf', size: fileData.size || 0 };
+                    }
                 };
             }
         } else if (isMedia) {
@@ -6929,6 +7636,11 @@ async function triggerDownload(fileData, name, mime, fileId = null) {
             btnStreamDirect.style.display = "block";
             btnStreamDirect.textContent = "STREAM MEDIA";
             btnStreamDirect.onclick = () => {
+                if (btnDownloadDirect && btnDownloadDirect.href && btnDownloadDirect.href.startsWith('blob:')) {
+                    try { URL.revokeObjectURL(btnDownloadDirect.href); } catch (e) {}
+                    btnDownloadDirect.removeAttribute('href');
+                }
+                revokeActiveMediaModalUrls();
                 previewModal.classList.add('hidden');
                 activePreviewFileId = null;
                 const bufferContainer = document.getElementById('stream-buffer-container');
@@ -6936,10 +7648,8 @@ async function triggerDownload(fileData, name, mime, fileId = null) {
                 const mediaUrl = URL.createObjectURL(fileData);
                 const isImg = (mime && mime.startsWith('image/')) || lowerName.endsWith('.png') || lowerName.endsWith('.jpg') || lowerName.endsWith('.jpeg') || lowerName.endsWith('.gif');
                 if (btnWatchPartyToggle) btnWatchPartyToggle.classList.toggle('hidden', !!isImg);
-                if (!isImg && typeof currentMediaNodeMeta !== 'undefined') {
-                    currentMediaNodeMeta = { id: fileId, name, mime: mime || 'video/mp4', size: fileData.size || 0 };
-                } else if (typeof currentMediaNodeMeta !== 'undefined') {
-                    currentMediaNodeMeta = null;
+                if (typeof currentMediaNodeMeta !== 'undefined') {
+                    currentMediaNodeMeta = { id: fileId, name, mime: mime || (isImg ? 'image/png' : 'video/mp4'), size: fileData.size || 0 };
                 }
                 mediaModal.classList.remove('hidden');
                 mediaTitle.innerText = name;
@@ -6982,14 +7692,22 @@ async function triggerDownload(fileData, name, mime, fileId = null) {
 
 // --- UTILS ---
 async function sendFileInChunks(conn, fileId, fileBlob, fileName, fileMime, typeStr, extraData = {}) {
-    if (!conn || !conn.open) return;
+    if (!conn || !conn.open) return false;
     if (typeof isHost !== 'undefined' && isHost && !conn.isAuthenticated) {
         if (typeof failTransfer === 'function') failTransfer(fileId, 'AUTH REQUIRED');
-        return;
+        return false;
+    }
+    // Never start a transfer before the pairwise ECDH key exists. If the
+    // channel never becomes secure, abort instead of sending plaintext.
+    const e2eeKey = await waitForEcdhKey(conn.peer, 12000);
+    if (!e2eeKey) {
+        if (typeof failTransfer === 'function') failTransfer(fileId, 'E2EE KEY UNAVAILABLE');
+        if (typeof showToast === 'function') showToast('Secure channel not ready — transfer cancelled.', 'error');
+        return false;
     }
     let totalChunks = Math.ceil(fileBlob.size / CHUNK_SIZE);
     if (totalChunks === 0) totalChunks = 1; // Ensure at least 1 chunk for 0-byte files
-    conn.send({ type: typeStr + '_START', id: fileId, name: fileName, mime: fileMime, size: fileBlob.size, totalChunks, ...extraData });
+    conn.send({ type: typeStr + '_START', id: fileId, name: fileName, mime: fileMime, size: fileBlob.size, totalChunks, ...extraData, e2ee: true });
     createTransferItem(fileId, fileName, 'upload');
 
     const dc = conn.dataChannel || conn._dc;
@@ -7004,6 +7722,7 @@ async function sendFileInChunks(conn, fileId, fileBlob, fileName, fileMime, type
 
     let lastBeamTime = 0;
     let lastYieldTime = performance.now();
+    let success = false;
 
     // Helper to asynchronously read a slice as ArrayBuffer
     const readSlice = (index) => {
@@ -7064,7 +7783,9 @@ async function sendFileInChunks(conn, fileId, fileBlob, fileName, fileMime, type
         }
 
         try {
-            conn.send({ type: typeStr, id: fileId, index: i, chunk: arrayBuffer });
+            const encryptedChunk = await encryptE2EE(conn.peer, arrayBuffer);
+            if (!encryptedChunk) throw new Error('AES-GCM encryption failed');
+            conn.send({ type: typeStr, id: fileId, index: i, chunk: encryptedChunk.data, iv: encryptedChunk.iv, e2ee: true });
             updateTransferProgress(fileId, arrayBuffer.byteLength, fileBlob.size);
 
             const now = Date.now();
@@ -7075,15 +7796,17 @@ async function sendFileInChunks(conn, fileId, fileBlob, fileName, fileMime, type
                 const toId = isH ? conn.peer : 'host';
                 window.triggerCyberspaceBeam(fromId, toId, isH ? '#39ff14' : '#00f0ff');
             }
-            if (i === totalChunks - 1) finishTransfer(fileId);
+            if (i === totalChunks - 1) { finishTransfer(fileId); success = true; }
         } catch (e) {
             console.warn("Chunk send error, retrying...", e);
             try {
                 await new Promise(r => setTimeout(r, 100));
                 if (!conn.open || isServerBurned || (typeof isHost !== 'undefined' && isHost && !conn.isAuthenticated)) { failTransfer(fileId, 'ABORTED'); break; }
-                conn.send({ type: typeStr, id: fileId, index: i, chunk: arrayBuffer });
+                const retryChunk = await encryptE2EE(conn.peer, arrayBuffer);
+                if (!retryChunk) throw new Error('AES-GCM encryption failed on retry');
+                conn.send({ type: typeStr, id: fileId, index: i, chunk: retryChunk.data, iv: retryChunk.iv, e2ee: true });
                 updateTransferProgress(fileId, arrayBuffer.byteLength, fileBlob.size);
-                if (i === totalChunks - 1) finishTransfer(fileId);
+                if (i === totalChunks - 1) { finishTransfer(fileId); success = true; }
             } catch (err) {
                 console.error("Unrecoverable chunk error", err);
                 failTransfer(fileId, 'FAILED');
@@ -7097,6 +7820,13 @@ async function sendFileInChunks(conn, fileId, fileBlob, fileName, fileMime, type
             lastYieldTime = performance.now();
         }
     }
+    if (success && conn && fileId) {
+        // Count each completed outbound delivery. The receiver may acknowledge
+        // it once; replaying the same acknowledgement is rejected by
+        // claimBurnDelivery().
+        markBurnDelivery(conn, fileId);
+    }
+    return success;
 }
 
 
@@ -7104,6 +7834,16 @@ function updateStatus(text, state) {
     if (isServerBurned || !statusText || !statusDot) return;
     statusText.textContent = text;
     statusDot.className = `status-dot ${state}`;
+    if (statusIndicator) {
+        statusIndicator.title = text;
+        statusIndicator.setAttribute('aria-label', `Connection status: ${text}`);
+    }
+    const guestStateText = document.getElementById('guest-state-text');
+    if (guestStateText) guestStateText.textContent = text;
+    const hostMoreStatusText = document.getElementById('host-more-status-text');
+    if (hostMoreStatusText) hostMoreStatusText.textContent = text;
+    const hostMoreStateDot = document.getElementById('host-more-state-dot');
+    if (hostMoreStateDot) hostMoreStateDot.className = `host-more-dot ${state}`;
 }
 
 
@@ -7170,14 +7910,6 @@ chatInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') btnSendCha
 hostSearch.addEventListener('input', (e) => { hostSearchQuery = e.target.value.toLowerCase(); lastSelectedHostIndex = -1; renderHostExplorer(); });
 clientSearch.addEventListener('input', (e) => { clientSearchQuery = e.target.value.toLowerCase(); lastSelectedClientIndex = -1; renderClientExplorer(); });
 
-if (btnNewNote) {
-    btnNewNote.addEventListener('click', () => {
-        currentEditorFileId = null;
-        editorFilename.value = 'Untitled.txt';
-        editorTextarea.value = '';
-        editorModal.classList.remove('hidden');
-    });
-}
 btnCloseEditor.addEventListener('click', () => {
     currentEditorFileId = null;
     editorModal.classList.add('hidden');
@@ -7195,31 +7927,38 @@ editorTextarea.addEventListener('input', () => {
         });
         
         // Host live saves to its own VFS with debounced encryption & IndexedDB persistence
-        if (node && !node.isLocked) {
+        if (node && !node.isLocked && !node.isNative) {
             const plainBlob = new Blob([text], { type: 'text/plain' });
-            node.size = plainBlob.size;
             if (!node.isEncrypted) {
+                node.size = plainBlob.size;
                 node.fileObj = new File([plainBlob], node.name, { type: 'text/plain' });
             }
             if (node._textSyncTimer) clearTimeout(node._textSyncTimer);
+            const capturedText = text;
             node._textSyncTimer = setTimeout(async () => {
                 node._textSyncTimer = null;
-                let fileBlob = new Blob([editorTextarea.value], { type: 'text/plain' });
+                let fileBlob = new Blob([capturedText], { type: 'text/plain' });
                 if (node.isEncrypted) {
                     let vaultDir = node.parent;
                     while (vaultDir && !vaultDir.isVault && vaultDir.parent) vaultDir = vaultDir.parent;
-                    if (vaultDir && vaultDir.isVault) {
-                        const pass = unlockedVaults[vaultDir.id] || vaultDir.password;
-                        if (pass) {
-                            const buffer = await fileBlob.arrayBuffer();
-                            const encData = await encryptFile(buffer, pass, node.salt);
-                            fileBlob = new Blob([encData.encrypted], { type: 'text/plain' });
-                            node.iv = encData.iv;
-                            node.salt = encData.salt;
-                        }
+                    const pass = (vaultDir && vaultDir.isVault) ? (unlockedVaults[vaultDir.id] || vaultDir.password) : null;
+                    if (!pass) {
+                        console.warn('Skipping encrypted host editor autosave: vault key unavailable');
+                        return;
+                    }
+                    try {
+                        const buffer = await fileBlob.arrayBuffer();
+                        const encData = await encryptFile(buffer, pass, node.salt);
+                        fileBlob = new Blob([encData.encrypted], { type: 'text/plain' });
+                        node.iv = encData.iv;
+                        node.salt = encData.salt;
+                    } catch (encErr) {
+                        console.warn('Host editor autosave encryption failed:', encErr);
+                        return;
                     }
                 }
                 node.fileObj = new File([fileBlob], node.name, { type: 'text/plain' });
+                node.size = fileBlob.size;
                 saveVFSToDB();
             }, 300);
         }
@@ -7284,6 +8023,7 @@ btnSaveNote.addEventListener('click', async () => {
         }
         
         editorModal.classList.add('hidden');
+        currentEditorFileId = null;
         saveVFSToDB();
         renderHostExplorer();
         broadcastTree();
@@ -7299,6 +8039,7 @@ btnSaveNote.addEventListener('click', async () => {
             }
         }
         editorModal.classList.add('hidden');
+        currentEditorFileId = null;
     }
 });
 
@@ -7342,8 +8083,15 @@ async function openHostFilePreview(node) {
     if (isPdfFile(node.name, node.mime)) {
         try {
             const decryptedObj = await getDecryptedFileObj(node);
-            const url = URL.createObjectURL(decryptedObj);
+            const url = await createSafePdfBlobUrl(decryptedObj);
+            if (!url) {
+                await cyberAlert("Blocked inline preview: file does not have a valid PDF header.", "PDF PREVIEW BLOCKED", true);
+                return;
+            }
             openPdfInMediaModal(url, node.name);
+            if (typeof currentMediaNodeMeta !== 'undefined') {
+                currentMediaNodeMeta = { id: node.id, name: node.name, mime: 'application/pdf', size: node.size };
+            }
         } catch (e) {
             await cyberAlert("Failed to decrypt: " + e.message, "DECRYPTION ERROR", true);
         }
@@ -7352,8 +8100,12 @@ async function openHostFilePreview(node) {
     if (node.mime && (node.mime.startsWith('image/') || node.mime.startsWith('video/') || node.mime.startsWith('audio/'))) {
         try {
             const decryptedObj = await getDecryptedFileObj(node);
+            revokeActiveMediaModalUrls();
             const url = URL.createObjectURL(decryptedObj);
-            if (btnWatchPartyToggle) btnWatchPartyToggle.classList.remove('hidden');
+            const isImg = node.mime.startsWith('image/');
+            if (btnWatchPartyToggle) btnWatchPartyToggle.classList.toggle('hidden', isImg);
+            const bufferContainer = document.getElementById('stream-buffer-container');
+            if (bufferContainer) bufferContainer.classList.add('hidden');
             mediaModal.classList.remove('hidden');
             mediaTitle.innerText = node.name;
             mediaContainer.innerHTML = '';
@@ -7364,6 +8116,7 @@ async function openHostFilePreview(node) {
                 btnDownloadMedia.href = url;
                 btnDownloadMedia.download = node.name;
                 btnDownloadMedia.style.display = "block";
+                btnDownloadMedia.textContent = 'DOWNLOAD FILE';
             }
             if (node.mime.startsWith('video/')) {
                 mediaContainer.innerHTML = `<video src="${url}" controls autoplay style="width:100%; max-height:70vh; display:block;"></video>`;
@@ -7377,7 +8130,7 @@ async function openHostFilePreview(node) {
         } catch(e) {
             await cyberAlert("Failed to decrypt: " + e.message, "DECRYPTION ERROR", true);
         }
-    } else if (node.name.endsWith('.txt') || node.name.endsWith('.md')) {
+    } else if (/\.(txt|md)$/i.test(node.name || '')) {
         if (node.fileObj || node.isNative) {
             try {
                 const decryptedObj = await getDecryptedFileObj(node);
@@ -7414,26 +8167,31 @@ if (ctxOpen) {
                     if (window._activeHostVaultUnlock) {
                         btnConfirmVaultPassword.removeEventListener('click', window._activeHostVaultUnlock);
                     }
+                    if (window._activeHostVaultUnlockClose) {
+                        btnCloseVaultModal.removeEventListener('click', window._activeHostVaultUnlockClose);
+                    }
+                    const handleCloseUnlock = () => {
+                        btnConfirmVaultPassword.removeEventListener('click', handleUnlock);
+                        btnCloseVaultModal.removeEventListener('click', handleCloseUnlock);
+                        window._activeHostVaultUnlock = null;
+                        window._activeHostVaultUnlockClose = null;
+                        vaultPasswordModal.classList.add('hidden');
+                    };
                     const handleUnlock = async () => {
                         const pass = vaultPasswordInput.value;
                         if (!pass) return await cyberAlert("Password required to access this folder", "FOLDER LOCKED", true);
                         if (node.password && pass !== node.password && pass.trim() !== node.password) {
                             return await cyberAlert("Incorrect password. Access denied.", "ACCESS DENIED", true);
                         }
-                        btnConfirmVaultPassword.removeEventListener('click', handleUnlock);
-                        window._activeHostVaultUnlock = null;
-                        vaultPasswordModal.classList.add('hidden');
-                        unlockedVaults[node.id] = pass;
+                        handleCloseUnlock();
+                        unlockedVaults[node.id] = (pass === node.password) ? pass : pass.trim();
                         navigateHostExplorer(node);
                         broadcastTree();
                     };
                     window._activeHostVaultUnlock = handleUnlock;
+                    window._activeHostVaultUnlockClose = handleCloseUnlock;
                     btnConfirmVaultPassword.addEventListener('click', handleUnlock);
-                    btnCloseVaultModal.addEventListener('click', () => {
-                        btnConfirmVaultPassword.removeEventListener('click', handleUnlock);
-                        window._activeHostVaultUnlock = null;
-                        vaultPasswordModal.classList.add('hidden');
-                    }, { once: true });
+                    btnCloseVaultModal.addEventListener('click', handleCloseUnlock);
                 } else {
                     navigateHostExplorer(node);
                 }
@@ -7483,9 +8241,7 @@ if (ctxOpen) {
                 if (node.isNuclear && !node.isUnlocked) {
                     openNuclearModal(node);
                 } else if (node.isNativeRoot && !node.isUnlocked) {
-                    hostConnection.send({ type: 'REQUEST_NATIVE_VAULT_ACCESS' });
-                    if (guestOtpEntryModal) guestOtpEntryModal.classList.remove('hidden');
-                    if (guestOtpInput) guestOtpInput.value = '';
+                    openGuestNativeVaultOtpModal(node.id);
                 } else if ((node.isVault || node.isLocked || node.hasPassword || node.password || node.isSecured) && !node.isUnlocked) {
                     activeAuthFolderId = node.id;
                     if (folderPasswordInput) folderPasswordInput.value = '';
@@ -7613,6 +8369,10 @@ if (ctxMultisig) {
                 showToast("Nuclear Vaults cannot be armed on Dead Drop folders.");
                 return;
             }
+            if (node.isVault || node.isNativeRoot || node.isNative) {
+                showToast("Nuclear Vaults cannot be combined with encrypted Secure Vaults or Native Vaults.");
+                return;
+            }
             if (node.isNuclear) {
                 const confirmed = await cyberConfirm("Disarm this Nuclear Vault?", "NUCLEAR PROTOCOL");
                 if (confirmed) {
@@ -7623,8 +8383,8 @@ if (ctxMultisig) {
                     delete unlockedVaults[node.id];
                     resetNuclearVaultState(node.id);
                     connections.forEach(c => {
-                        if (c.open) {
-                            try { c.send({ type: 'NUCLEAR_VAULT_RESET', folderId: node.id }); } catch(e) {}
+                        if (c.open && c.isAuthenticated) {
+                            safeSend(c, { type: 'NUCLEAR_VAULT_RESET', folderId: node.id });
                         }
                     });
                     showToast("Nuclear Vault Disarmed");
@@ -7633,7 +8393,7 @@ if (ctxMultisig) {
                     broadcastTree();
                 }
             } else {
-                const activeGuests = connections.filter(c => c && c.open).length;
+                const activeGuests = connections.filter(c => c && c.open && c.isAuthenticated).length;
                 let required = 1;
                 if (activeGuests > 1) {
                     const requiredStr = await cyberPrompt(`You have ${activeGuests} guests connected. How many Guest approvals are required to unlock?`, "2", "NUCLEAR PROTOCOL");
@@ -7654,8 +8414,8 @@ if (ctxMultisig) {
                     delete unlockedVaults[node.id];
                     resetNuclearVaultState(node.id);
                     connections.forEach(c => {
-                        if (c.open) {
-                            try { c.send({ type: 'NUCLEAR_VAULT_RESET', folderId: node.id }); } catch(e) {}
+                        if (c.open && c.isAuthenticated) {
+                            safeSend(c, { type: 'NUCLEAR_VAULT_RESET', folderId: node.id });
                         }
                     });
                     showToast(`☢️ Nuclear Vault Armed! (${required} approval${required > 1 ? 's' : ''} required)`);
@@ -7841,6 +8601,23 @@ function executeNodeSelfDestruct(node, reason = 'Burn policy triggered', opts = 
     return true;
 }
 
+function markBurnDelivery(conn, fileId, onlyOnce = false) {
+    if (!conn || !fileId) return;
+    conn._sentFileCounts = conn._sentFileCounts || new Map();
+    if (onlyOnce && conn._sentFileCounts.has(fileId)) return;
+    conn._sentFileCounts.set(fileId, (conn._sentFileCounts.get(fileId) || 0) + 1);
+}
+
+function claimBurnDelivery(conn, fileId) {
+    if (!conn || !fileId) return false;
+    const sent = (conn._sentFileCounts && conn._sentFileCounts.get(fileId)) || 0;
+    conn._burnAckCounts = conn._burnAckCounts || new Map();
+    const acked = conn._burnAckCounts.get(fileId) || 0;
+    if (sent <= acked) return false;
+    conn._burnAckCounts.set(fileId, acked + 1);
+    return true;
+}
+
 function consumeBurnNodeOnHost(fileId) {
     if (!isHost || !fileId) return;
     const node = vfs.findNode(fileId);
@@ -7857,6 +8634,7 @@ function consumeBurnNodeOnHost(fileId) {
     let stateChanged = false;
     let destructedAny = false;
     let remainingToastMsg = null;
+    const toDestruct = [];
 
     for (const target of lineage) {
         const hasDlLimit = (Number(target.burnMaxDownloads) || 0) > 0 || (target.isBurn && !target.burnExpiresAt);
@@ -7865,12 +8643,19 @@ function consumeBurnNodeOnHost(fileId) {
         target.burnDownloadsCount = (Number(target.burnDownloadsCount) || 0) + 1;
         stateChanged = true;
         if (target.burnDownloadsCount >= maxDl) {
-            if (!destructedAny && executeNodeSelfDestruct(target, `Download limit (${maxDl}) reached`, { suppressSaveAndRender: true })) {
-                destructedAny = true;
-            }
+            toDestruct.push({ target, maxDl });
         } else {
             const rem = maxDl - target.burnDownloadsCount;
             remainingToastMsg = `🔥 Burn Counter: "${target.name}" (${rem}/${maxDl} download${rem === 1 ? '' : 's'} remaining)`;
+        }
+    }
+
+    // Destruct highest ancestor first (last entry in bottom-up lineage) so sibling
+    // files are also purged when both a child file and its parent folder hit their limits.
+    if (toDestruct.length > 0) {
+        const highest = toDestruct[toDestruct.length - 1];
+        if (executeNodeSelfDestruct(highest.target, `Download limit (${highest.maxDl}) reached`, { suppressSaveAndRender: true })) {
+            destructedAny = true;
         }
     }
 
@@ -8126,8 +8911,15 @@ const ctxDeaddrop = document.getElementById('ctx-deaddrop');
 if (ctxDeaddrop) {
     ctxDeaddrop.addEventListener('click', () => {
         if (!contextTargetId) return;
-        const node = vfs.findNode(contextTargetId);
+        const targetId = contextTargetId;
+        contextTargetId = null;
+        const node = vfs.findNode(targetId);
         if (node) {
+            if (!node.isHidden && node.isNuclear) {
+                showToast("Disarm the Nuclear Vault before concealing as a Dead Drop.");
+                closeContextMenu();
+                return;
+            }
             node.isHidden = !node.isHidden;
             saveVFSToDB();
             renderHostExplorer();
@@ -8794,7 +9586,7 @@ if (document.readyState === 'complete' || document.readyState === 'interactive')
 const profileModal = document.getElementById('profile-modal');
 const profileNameInput = document.getElementById('profile-name-input');
 const avatarInput = document.getElementById('profile-avatar-input');
-let guestAvatar = localStorage.getItem('localcast_avatar') || '';
+let guestAvatar = sanitizeAvatarUrl(localStorage.getItem('localcast_avatar')) || '';
 let guestAlias = localStorage.getItem('localcast_alias') || '';
 let guestColor = localStorage.getItem('localcast_color') || '#00f0ff';
 
@@ -9276,7 +10068,7 @@ function renderPeerCursor(peerId, pos, name, color) {
         cursor.className = 'peer-cursor';
         padCursorsContainer.appendChild(cursor);
     }
-    const safeName = name || 'Collaborator';
+    const safeName = String(name || 'Collaborator').slice(0, 60);
     const safeColor = sanitizeCssColor(color || 'var(--neon-purple)');
     cursor.setAttribute('data-name', safeName);
     cursor.style.setProperty('--cursor-color', safeColor);
@@ -9358,7 +10150,7 @@ function renderPadTabs() {
         }
 
         const isOnlyTab = (nativePadState.files.length <= 1);
-        const closeBtnHtml = isOnlyTab ? '' : `<span class="pad-tab-close" data-close-id="${f.id}" title="Close Tab">✕</span>`;
+        const closeBtnHtml = isOnlyTab ? '' : `<span class="pad-tab-close" data-close-id="${escapeHtml(f.id)}" title="Close Tab">✕</span>`;
 
         tab.innerHTML = `
             <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" style="opacity: 0.7; flex-shrink: 0;"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><polyline points="13 2 13 9 20 9"></polyline></svg>
@@ -9451,15 +10243,17 @@ function createPadTab(filename, initialContent = '', broadcast = true) {
 
 function renamePadTab(fileId, newName, broadcast = true) {
     const file = nativePadState.files.find(f => f.id === fileId);
-    if (!file) return;
-    file.name = newName;
+    if (!file || typeof newName !== 'string') return;
+    const cleanName = sanitizeFilename(newName);
+    if (!cleanName) return;
+    file.name = cleanName;
     renderPadTabs();
     saveNativePadState();
     if (broadcast) {
         broadcastPadNetwork({
             type: 'PAD_TAB_RENAME',
             fileId: fileId,
-            name: newName
+            name: cleanName
         });
     }
 }
@@ -9847,8 +10641,8 @@ function renderMarkdownToHtml(md) {
     html = html.replace(/^## (.*$)/gim, '<h2 class="pad-md-h2">$1</h2>');
     html = html.replace(/^# (.*$)/gim, '<h1 class="pad-md-h1">$1</h1>');
 
-    // Blockquote
-    html = html.replace(/^\> (.*$)/gim, '<blockquote class="pad-md-quote">$1</blockquote>');
+    // Blockquote (match HTML-escaped &gt;)
+    html = html.replace(/^&gt; (.*$)/gim, '<blockquote class="pad-md-quote">$1</blockquote>');
 
     // Horizontal rules
     html = html.replace(/^(?:---|\*\*\*|___)\s*$/gim, '<hr class="pad-md-hr">');
@@ -9861,23 +10655,29 @@ function renderMarkdownToHtml(md) {
     html = html.replace(/^\s*[-*]\s+(.*$)/gim, '<li class="pad-md-li">$1</li>');
     html = html.replace(/(?:<li class="pad-md-li">.*?<\/li>\n?)+/g, (m) => `<ul class="pad-md-ul">${m.replace(/\n/g, '')}</ul>`);
 
+    // Extract links into placeholders BEFORE bold/italic/strikethrough so URLs
+    // containing *, ~, or code placeholder tokens can never corrupt href attributes.
+    html = html.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (m, label, url) => {
+        if (url.includes('@@PAD_BLOCK_')) return m;
+        const idx = placeholders.length;
+        placeholders.push(`<a href="${url}" target="_blank" rel="noopener noreferrer" class="pad-md-link">${label}</a>`);
+        return `@@PAD_BLOCK_${idx}@@`;
+    });
+
     // Bold / italic
     html = html.replace(/\*\*\*([^*]+)\*\*\*/g, '<strong><em>$1</em></strong>');
     html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
     html = html.replace(/\*([^*]+)\*/g, '<em>$1</em>');
     html = html.replace(/~~([^~]+)~~/g, '<del>$1</del>');
 
-    // Links
-    html = html.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer" class="pad-md-link">$1</a>');
-
     // Paragraphs & breaks
     html = html.replace(/\n\n+/g, '</p><p class="pad-md-p">');
     html = html.replace(/\n/g, '<br>');
 
-    // Re-insert placeholders
-    placeholders.forEach((ph, i) => {
-        html = html.replace(`@@PAD_BLOCK_${i}@@`, () => ph);
-    });
+    // Re-insert placeholders (reverse order handles links that wrap inline code)
+    for (let i = placeholders.length - 1; i >= 0; i--) {
+        html = html.replace(`@@PAD_BLOCK_${i}@@`, () => placeholders[i]);
+    }
 
     return `<div class="pad-rendered-markdown"><p class="pad-md-p">${html}</p></div>`;
 }
@@ -10571,7 +11371,8 @@ function broadcastWbSync() {
 }
 
 function setWbTheme(theme, emit = true) {
-    currentWbTheme = theme || 'cyber';
+    const allowedThemes = ['cyber', 'blueprint', 'black', 'white', 'classic', 'light'];
+    currentWbTheme = allowedThemes.includes(theme) ? theme : 'cyber';
     if (wbContainer) {
         wbContainer.className = 'wb-theme-' + currentWbTheme;
     }
@@ -10583,11 +11384,11 @@ function setWbTheme(theme, emit = true) {
     if (isHost) {
         connections.forEach(c => {
             if (c.open && c.isAuthenticated && c.permissions && c.permissions.whiteboard) {
-                c.send(payload);
+                safeSend(c, payload);
             }
         });
     } else if (hostConnection && hostConnection.open) {
-        hostConnection.send(payload);
+        safeSend(hostConnection, payload);
     }
 }
 
@@ -10673,8 +11474,8 @@ function clearWhiteboard(emit = true) {
 
 function drawLine(x0, y0, x1, y1, color, size, tool, emit = false) {
     if (!wbCtx) return;
-    const activeSize = size || wbBrushSize;
-    const activeColor = color || wbDrawColor;
+    const activeSize = Math.max(1, Math.min(80, Number(size || wbBrushSize) || 4));
+    const activeColor = sanitizeCssColor(color || wbDrawColor);
     const activeTool = tool || wbActiveTool;
 
     wbCtx.save();
@@ -11443,6 +12244,8 @@ if (wbCanvas) {
 
     window.stampImageOnWhiteboard = function(dataUrl, targetX, targetY, normW = null, normH = null, emit = true) {
         if (!wbCtx || !wbCanvas) return;
+        const safeDataUrl = sanitizeWhiteboardImageUrl(dataUrl);
+        if (!safeDataUrl) return;
         if (emit && !isHost && (!myPermissions || !myPermissions.whiteboard)) {
             showToast("Whiteboard permission required.", "warning");
             return;
@@ -11476,7 +12279,7 @@ if (wbCanvas) {
                 showToast("🖼️ Image stamped onto whiteboard!", "success");
                 const payload = {
                     type: 'WHITEBOARD_STAMP',
-                    image: dataUrl,
+                    image: safeDataUrl,
                     x: drawX / wbCanvas.width,
                     y: drawY / wbCanvas.height,
                     w: drawW / wbCanvas.width,
@@ -11493,7 +12296,7 @@ if (wbCanvas) {
                 }
             }
         };
-        img.src = dataUrl;
+        img.src = safeDataUrl;
     };
 
     if (btnWbStamp && wbStampFileInput) {
@@ -11776,12 +12579,12 @@ function stopScreenSharing() {
 
     if (typeof isHost !== 'undefined' && isHost) {
         connections.forEach(c => {
-            if (c.open) {
-                try { c.send({ type: 'SCREEN_SHARE_STOPPED' }); } catch(e) {}
+            if (c.open && c.isAuthenticated) {
+                safeSend(c, { type: 'SCREEN_SHARE_STOPPED' });
             }
         });
     } else if (typeof hostConnection !== 'undefined' && hostConnection && hostConnection.open) {
-        try { hostConnection.send({ type: 'SCREEN_SHARE_STOPPED' }); } catch(e) {}
+        safeSend(hostConnection, { type: 'SCREEN_SHARE_STOPPED' });
     }
 
     showToast("Screen sharing stopped.", "info");
@@ -11845,12 +12648,20 @@ function openScreenShareViewer(stream, sharerName, sharerId, isSelf = false) {
     }
 }
 
-function closeScreenShareViewer() {
-    currentScreenSharerId = null;
+function closeScreenShareViewer(clearSharer = true) {
+    if (clearSharer) currentScreenSharerId = null;
     if (screenshareModal) screenshareModal.classList.add('hidden');
     if (screenshareVideo) {
         if (document.pictureInPictureElement === screenshareVideo && document.exitPictureInPicture) {
             document.exitPictureInPicture().catch(() => {});
+        }
+        screenshareVideo.onloadedmetadata = null;
+        screenshareVideo.oncanplay = null;
+        if (screenshareVideo.srcObject) {
+            try {
+                screenshareVideo.srcObject.onaddtrack = null;
+                screenshareVideo.srcObject.getTracks().forEach(t => { t.onunmute = null; });
+            } catch (e) {}
         }
         screenshareVideo.pause();
         screenshareVideo.srcObject = null;
@@ -11901,7 +12712,9 @@ if (btnScreenshareClient) btnScreenshareClient.addEventListener('click', () => {
     else startScreenSharing();
 });
 if (btnScreenshareStop) btnScreenshareStop.addEventListener('click', stopScreenSharing);
-if (btnCloseScreenshare) btnCloseScreenshare.addEventListener('click', closeScreenShareViewer);
+if (btnCloseScreenshare) btnCloseScreenshare.addEventListener('click', () => {
+    closeScreenShareViewer(!isHost || isScreenSharing);
+});
 
 if (btnScreenshareFullscreen) {
     btnScreenshareFullscreen.addEventListener('click', () => {
@@ -12062,10 +12875,12 @@ async function generateSafetyFingerprint(pairKey) {
             const hashBuffer = await crypto.subtle.digest('SHA-256', data);
             const hashArray = Array.from(new Uint8Array(hashBuffer));
             const e1 = emojis[hashArray[0] % emojis.length];
-            const e2 = emojis[hashArray[1] % emojis.length];
-            const e3 = emojis[hashArray[2] % emojis.length];
-            const e4 = emojis[hashArray[3] % emojis.length];
-            const hex = '#' + hashArray.slice(0, 4).map(b => b.toString(16).padStart(2, '0')).join('').toUpperCase().match(/.{1,4}/g).join('-');
+            const e2 = emojis[hashArray[4] % emojis.length];
+            const e3 = emojis[hashArray[8] % emojis.length];
+            const e4 = emojis[hashArray[12] % emojis.length];
+            // 128-bit verification hash; the previous 4-byte version was too
+            // small to support the "match means no MITM" claim.
+            const hex = '#' + hashArray.slice(0, 16).map(b => b.toString(16).padStart(2, '0')).join('').toUpperCase().match(/.{1,4}/g).join('-');
             return { emojiString: `${e1} ${e2} ${e3} ${e4}`, hexString: hex };
         }
     } catch (e) {
@@ -12101,14 +12916,16 @@ async function updatePrivacyInspector() {
     let activeConns = [];
     if (typeof isHost !== 'undefined' && isHost) {
         if (typeof connections !== 'undefined' && Array.isArray(connections)) {
-            activeConns = connections.filter(c => c && c.open);
+            activeConns = connections.filter(c => c && c.open && c.isAuthenticated);
         }
     } else if (typeof hostConnection !== 'undefined' && hostConnection && hostConnection.open) {
         activeConns = [hostConnection];
     }
 
-    if (activeConns.length === 0 && typeof swarmConnections !== 'undefined' && Array.isArray(swarmConnections)) {
-        activeConns = swarmConnections.filter(c => c && c.open);
+    if (typeof swarmConnections !== 'undefined' && Array.isArray(swarmConnections)) {
+        swarmConnections.filter(c => c && c.open && c._swarmAuthorized).forEach(c => {
+            if (!activeConns.some(existing => existing.peer === c.peer)) activeConns.push(c);
+        });
     }
 
     const isConnected = activeConns.length > 0;
@@ -12217,19 +13034,38 @@ async function updatePrivacyInspector() {
         elServerTraffic.textContent = '0 BYTES (VERIFIED)';
     }
 
-    // Deterministic emoji safety fingerprint
-    const myId = (typeof peer !== 'undefined' && peer && peer.id) ? peer.id : 'LocalCast';
-    const targetPeerId = isConnected ? activeConns[0].peer : myId;
-    const pairKey = [myId, targetPeerId].sort().join(':');
-
-    try {
-        const fp = await generateSafetyFingerprint(pairKey);
-        if (elEmoji) elEmoji.textContent = fp.emojiString;
-        if (elHex) elHex.textContent = fp.hexString;
-    } catch(e) {
-        if (elEmoji) elEmoji.textContent = '🛡️ ⚡ 🛰️ 💎';
-        if (elHex) elHex.textContent = '#E4A1-89B2';
+    // Key-derived per-peer safety fingerprint. The phrase is a hash of both
+    // peers' raw ECDH public keys, so public peer IDs cannot be substituted.
+    const fingerprintPeers = new Map();
+    activeConns.forEach(c => {
+        if (!c || !c.peer) return;
+        const alias = (c.profile && c.profile.name) || (hostConnection && c.peer === hostConnection.peer ? 'HOST' : c.peer.slice(-8));
+        fingerprintPeers.set(c.peer, alias);
+    });
+    if (typeof swarmConnections !== 'undefined' && Array.isArray(swarmConnections)) {
+        swarmConnections.filter(c => c && c.open).forEach(c => {
+            if (c.peer && !fingerprintPeers.has(c.peer)) fingerprintPeers.set(c.peer, c.peer.slice(-8));
+        });
     }
+    const fpSelect = document.getElementById('privacy-fingerprint-peer');
+    if (fpSelect) {
+        const sig = Array.from(fingerprintPeers.entries()).map(([id, name]) => `${id}:${name}`).join('|');
+        if (fpSelect.dataset.sig !== sig) {
+            fpSelect.dataset.sig = sig;
+            const previous = fpSelect.value;
+            fpSelect.innerHTML = fingerprintPeers.size
+                ? Array.from(fingerprintPeers.entries()).map(([id, name]) => `<option value="${escapeHtml(id)}">${escapeHtml(name)} (${escapeHtml(id.slice(-6))})</option>`).join('')
+                : '<option value="">NO PEER CONNECTED</option>';
+            if (fingerprintPeers.has(previous)) fpSelect.value = previous;
+        }
+        fpSelect.disabled = fingerprintPeers.size === 0;
+    }
+    const selectedFingerprintPeer = (fpSelect && fingerprintPeers.has(fpSelect.value))
+        ? fpSelect.value
+        : (fingerprintPeers.size ? fingerprintPeers.keys().next().value : null);
+    const fp = selectedFingerprintPeer ? await computePeerSafetyFingerprint(selectedFingerprintPeer) : null;
+    if (elEmoji) elEmoji.textContent = fp ? fp.emojiString : '⏳ ⏳ ⏳ ⏳';
+    if (elHex) elHex.textContent = fp ? fp.hexString : 'KEY PENDING';
 
     if (elRawStats) {
         if (!isConnected) {
@@ -12275,11 +13111,27 @@ if (privacyModal) {
         if (e.target === privacyModal) closePrivacyInspector();
     });
 }
+const privacyFpSelectEl = document.getElementById('privacy-fingerprint-peer');
+if (privacyFpSelectEl) {
+    privacyFpSelectEl.addEventListener('change', () => updatePrivacyInspector());
+}
 if (btnCopySafetyHash) {
-    btnCopySafetyHash.addEventListener('click', () => {
+    btnCopySafetyHash.addEventListener('click', async () => {
         const elEmoji = document.getElementById('privacy-emoji-fingerprint');
         const elHex = document.getElementById('privacy-hex-fingerprint');
-        const text = `${elEmoji ? elEmoji.textContent.trim() : ''} (${elHex ? elHex.textContent.trim() : ''})`;
+        const select = document.getElementById('privacy-fingerprint-peer');
+        const peerId = select ? select.value : '';
+        if (!peerId) {
+            showToast('No peer connected yet.', 'error');
+            return;
+        }
+        const fp = await computePeerSafetyFingerprint(peerId);
+        const emojiStr = fp ? fp.emojiString : (elEmoji ? elEmoji.textContent.trim() : '');
+        const hexStr = fp ? fp.hexString : (elHex ? elHex.textContent.trim() : '');
+        if (elEmoji && fp) elEmoji.textContent = emojiStr;
+        if (elHex && fp) elHex.textContent = hexStr;
+        const peerLabel = (select && select.selectedOptions && select.selectedOptions[0]) ? select.selectedOptions[0].textContent.trim() : peerId;
+        const text = `Safety fingerprint for ${peerLabel} [${peerId}]:\n${emojiStr} (${hexStr})`;
         if (navigator.clipboard && navigator.clipboard.writeText) {
             navigator.clipboard.writeText(text).then(() => {
                 showToast("Safety fingerprint copied to clipboard!", "success");
@@ -12415,6 +13267,11 @@ document.querySelectorAll('.bg-btn').forEach(btn => {
 if (ctxMagicLink) {
     ctxMagicLink.addEventListener('click', async () => {
         if (!contextTargetId || !peer || !peer.id) return;
+        if (hostPassword) {
+            hideContextMenu();
+            await cyberAlert('Magic links are unavailable while the host session is locked. Share the room code and password instead.', 'SESSION LOCKED', true);
+            return;
+        }
         const baseUrl = window.location.origin + window.location.pathname;
         const magicUrl = `${baseUrl}?peer=${peer.id}&file=${contextTargetId}`;
         try {
@@ -12433,6 +13290,11 @@ if (ctxHoneypot) {
         if (!contextTargetId) return;
         const node = vfs.findNode(contextTargetId);
         if (node && node.type === 'folder') {
+            if (!node.isHoneyPot && (node.isVault || node.isNuclear || node.isNativeRoot)) {
+                showToast("Honey-Pot cannot be enabled on encrypted Vaults or Nuclear Vaults.", "warning");
+                hideContextMenu();
+                return;
+            }
             node.isHoneyPot = !node.isHoneyPot;
             if (node.isHoneyPot && !node.password) {
                 const trapPwd = await cyberPrompt("Enter the bait password for this Honey-Pot:", "", "HONEY-POT CONFIG");
@@ -12441,8 +13303,8 @@ if (ctxHoneypot) {
                 } else {
                     node.isHoneyPot = false; // Cancel if no password provided
                 }
-            } else if (!node.isHoneyPot) {
-                node.password = null; // Clear password if honeypot is turned off (optional)
+            } else if (!node.isHoneyPot && !node.isVault && !node.isNuclear && !node.isLocked) {
+                node.password = null; // Clear bait password only when not a locked folder/vault
             }
             saveVFSToDB();
             renderHostExplorer();
@@ -12654,21 +13516,24 @@ let currentRadarGuestColor = null;
 
 function openRadarGuestModal(id, alias, color, avatar) {
     const radarGuestAvatar = document.getElementById('radar-guest-avatar');
-    if (avatar) {
-        radarGuestAvatar.style.backgroundImage = `url(${avatar})`;
+    const safeAvatar = sanitizeAvatarUrl(avatar);
+    const safeColor = sanitizeCssColor(color || '#00f0ff');
+    if (safeAvatar) {
+        radarGuestAvatar.style.backgroundImage = `url("${safeAvatar}")`;
         radarGuestAvatar.style.display = 'block';
         radarGuestDot.style.display = 'none';
     } else {
+        radarGuestAvatar.style.backgroundImage = '';
         radarGuestAvatar.style.display = 'none';
         radarGuestDot.style.display = 'block';
     }
 
     currentRadarGuestId = id;
     currentRadarGuestAlias = alias;
-    currentRadarGuestColor = color;
+    currentRadarGuestColor = safeColor;
     
     radarGuestName.textContent = alias;
-    radarGuestDot.style.backgroundColor = color;
+    radarGuestDot.style.backgroundColor = safeColor;
     
     const radarPermSection = document.getElementById('radar-permissions-section');
     if (radarPermSection) {
@@ -12715,30 +13580,30 @@ if (btnCloseRadarModal) {
                     cyberboard: newCb,
                     chat: conn.permissions ? conn.permissions.chat !== false : true
                 };
-                conn.send({ type: 'GUEST_PERMISSIONS', permissions: conn.permissions });
+                safeSend(conn, { type: 'GUEST_PERMISSIONS', permissions: conn.permissions });
 
                 if (newWb && !prevWb) {
-                    conn.send({ type: 'WHITEBOARD_INVITE', hostName: (typeof getMyAlias === 'function' ? getMyAlias() : 'Host') });
+                    safeSend(conn, { type: 'WHITEBOARD_INVITE', hostName: (typeof getMyAlias === 'function' ? getMyAlias() : 'Host') });
                     if (wbCanvas && wbCanvas.width > 0) {
-                        conn.send({ type: 'WHITEBOARD_SYNC', image: wbCanvas.toDataURL() });
+                        safeSend(conn, { type: 'WHITEBOARD_SYNC', image: wbCanvas.toDataURL() });
                     }
                 } else if (!newWb && prevWb) {
-                    conn.send({ type: 'WHITEBOARD_REVOKED' });
+                    safeSend(conn, { type: 'WHITEBOARD_REVOKED' });
                 }
 
                 if (newSp && !prevSp) {
-                    conn.send({ type: 'SCRATCHPAD_INVITE', hostName: (typeof getMyAlias === 'function' ? getMyAlias() : 'Host') });
+                    safeSend(conn, { type: 'SCRATCHPAD_INVITE', hostName: (typeof getMyAlias === 'function' ? getMyAlias() : 'Host') });
                     if (typeof sendPadFullSync === 'function') sendPadFullSync(conn);
                 } else if (!newSp && prevSp) {
-                    conn.send({ type: 'SCRATCHPAD_REVOKED' });
+                    safeSend(conn, { type: 'SCRATCHPAD_REVOKED' });
                     if (typeof onPeerDisconnectedFromPad === 'function') onPeerDisconnectedFromPad(conn.peer);
                 }
 
                 if (newCb && !prevCb) {
-                    conn.send({ type: 'CYBERBOARD_INVITE', hostName: (typeof getMyAlias === 'function' ? getMyAlias() : 'Host') });
+                    safeSend(conn, { type: 'CYBERBOARD_INVITE', hostName: (typeof getMyAlias === 'function' ? getMyAlias() : 'Host') });
                     if (typeof sendCyberboardFullSync === 'function') sendCyberboardFullSync(conn);
                 } else if (!newCb && prevCb) {
-                    conn.send({ type: 'CYBERBOARD_REVOKED' });
+                    safeSend(conn, { type: 'CYBERBOARD_REVOKED' });
                 }
 
                 if (typeof renderWbGuestList === 'function') renderWbGuestList();
@@ -12794,12 +13659,12 @@ function drawRadar() {
         }
         
         const combinedPeers = Object.assign({}, activePeers);
-        if (!isHost && hostConnection && hostConnection.peer && !combinedPeers[hostConnection.peer]) {
+        if (!isHost && hostConnection && hostConnection.open && hostConnection.peer && !combinedPeers[hostConnection.peer]) {
             const hInfo = window.hostPeerInfo || {};
             combinedPeers[hostConnection.peer] = {
-                alias: hInfo.name || 'Host',
-                color: hInfo.color || '#39ff14',
-                avatar: hInfo.avatar || null
+                alias: hInfo.alias || hInfo.name || 'Host',
+                color: sanitizeCssColor(hInfo.color || '#39ff14'),
+                avatar: sanitizeAvatarUrl(hInfo.avatar)
             };
         }
 
@@ -12811,14 +13676,17 @@ function drawRadar() {
             const dist = 30 + (h % Math.max(1, radius - 50));
             const x = cx + Math.cos(angle) * dist;
             const y = cy + Math.sin(angle) * dist;
+            const safeAvatar = sanitizeAvatarUrl(data.avatar);
+            const safeColor = sanitizeCssColor(data.color || '#00f0ff');
             
-            radarBlips.push({ id, x, y, alias: data.alias, color: data.color, avatar: data.avatar });
+            radarBlips.push({ id, x, y, alias: data.alias, color: safeColor, avatar: safeAvatar });
             
-            if (data.avatar) {
+            if (safeAvatar) {
                 if (!window.avatarCache) window.avatarCache = {};
-                if (!window.avatarCache[id]) {
+                if (!window.avatarCache[id] || window.avatarCache[id]._src !== safeAvatar) {
                     const img = new Image();
-                    img.src = data.avatar;
+                    img._src = safeAvatar;
+                    img.src = safeAvatar;
                     window.avatarCache[id] = img;
                 }
                 const img = window.avatarCache[id];
@@ -12999,8 +13867,16 @@ function appendWhisper(name, text, color) {
 }
 
 function handleWhisper(data) {
+    if (!data) return;
     if (whisperModal && whisperModal.classList.contains('hidden')) {
         openWhisper(data.fromId, data.fromAlias, data.fromColor);
+        appendWhisper(data.fromAlias, data.msg, data.fromColor);
+        return;
+    }
+    // Never mix messages from another peer into an active 1-on-1 thread
+    if (whisperTarget && data.fromId && whisperTarget !== data.fromId) {
+        showToast(`🔒 New whisper from ${data.fromAlias || 'Peer'}: "${String(data.msg || '').slice(0, 60)}"`, 'info');
+        return;
     }
     appendWhisper(data.fromAlias, data.msg, data.fromColor);
 }
@@ -13052,26 +13928,34 @@ if (btnCloseWhisper) {
 }
 
 if (whisperForm) {
-    whisperForm.addEventListener('submit', (e) => {
+    whisperForm.addEventListener('submit', async (e) => {
         e.preventDefault();
         if (!whisperInput.value.trim() || !whisperTarget) return;
         
         const msg = whisperInput.value.trim();
-        whisperInput.value = '';
         
         const myName = typeof profile !== 'undefined' && profile.name ? profile.name : (typeof guestAlias !== 'undefined' ? guestAlias : 'Me');
         const myColor = typeof profile !== 'undefined' && profile.color ? profile.color : (typeof guestColor !== 'undefined' ? guestColor : '#39ff14');
         
+        // Whispers are AES-GCM encrypted to the immediate recipient (the host
+        // for guest-origin whispers); the host re-encrypts for the final peer.
+        const securePeerId = isHost ? whisperTarget : (hostConnection && hostConnection.peer);
+        const securePayload = securePeerId ? await encryptE2EE(securePeerId, msg) : null;
+        if (!securePayload) {
+            showToast('Secure channel not ready — whisper not sent. Try again in a moment.', 'error');
+            return;
+        }
+        whisperInput.value = '';
         appendWhisper(myName, msg, myColor);
         
         if (isHost) {
             const targetConn = connections.find(c => c.peer === whisperTarget);
             if (targetConn && targetConn.open) {
-                targetConn.send({ type: 'WHISPER', fromId: peer.id, fromAlias: myName, fromColor: myColor, msg: msg });
+                targetConn.send({ type: 'WHISPER', fromId: peer.id, fromAlias: myName, fromColor: myColor, msg: '', enc: securePayload });
             }
         } else {
-            if(hostConnection && hostConnection.open) {
-                hostConnection.send({ type: 'WHISPER_RELAY', targetId: whisperTarget, fromId: peer.id, fromAlias: myName, fromColor: myColor, msg: msg });
+            if (hostConnection && hostConnection.open) {
+                hostConnection.send({ type: 'WHISPER_RELAY', targetId: whisperTarget, fromId: peer.id, fromAlias: myName, fromColor: myColor, msg: '', enc: securePayload });
             }
         }
     });
@@ -13337,7 +14221,35 @@ if (jukeboxPlayer) {
     });
 }
 
+let activeJukeboxObjectUrl = null;
+let activeJukeboxDownloader = null;
+
+function stopJukeboxPlayback() {
+    if (activeJukeboxDownloader) {
+        const fid = activeJukeboxDownloader.fileId;
+        try { activeJukeboxDownloader.abort(); } catch (e) {}
+        if (activeSwarmDownloads.get(fid) === activeJukeboxDownloader) activeSwarmDownloads.delete(fid);
+        activeJukeboxDownloader = null;
+    }
+    if (cyberJukebox) cyberJukebox.classList.add('hidden');
+    if (jukeboxPlayer) {
+        try { jukeboxPlayer.pause(); } catch (e) {}
+        jukeboxPlayer.removeAttribute('src');
+        try { jukeboxPlayer.load(); } catch (e) {}
+    }
+    if (activeJukeboxObjectUrl) {
+        try { URL.revokeObjectURL(activeJukeboxObjectUrl); } catch (e) {}
+        activeJukeboxObjectUrl = null;
+    }
+    isJukeboxActive = false;
+    currentJukeboxFileId = null;
+}
+
 function loadJukeboxFile(file, objectUrl) {
+    if (activeJukeboxObjectUrl && activeJukeboxObjectUrl !== objectUrl) {
+        try { URL.revokeObjectURL(activeJukeboxObjectUrl); } catch (e) {}
+    }
+    activeJukeboxObjectUrl = objectUrl;
     isJukeboxActive = true;
     currentJukeboxFileId = file.id;
     jukeTitle.innerText = file.name;
@@ -13347,7 +14259,7 @@ function loadJukeboxFile(file, objectUrl) {
 
 if (btnJukePlay) {
     btnJukePlay.addEventListener('click', () => {
-        jukeboxPlayer.play();
+        jukeboxPlayer.play().catch(e => console.warn("Jukebox play error:", e));
         btnJukePlay.classList.add('hidden');
         btnJukePause.classList.remove('hidden');
         if (isHost) {
@@ -13382,17 +14294,16 @@ if (btnJukeSync) {
 
 if (btnCloseJukebox) {
     btnCloseJukebox.addEventListener('click', () => {
-        cyberJukebox.classList.add('hidden');
-        jukeboxPlayer.pause();
-        isJukeboxActive = false;
-        currentJukeboxFileId = null;
+        stopJukeboxPlayback();
     });
 }
 
 function broadcastJukebox(type, fileId, time) {
+    const node = fileId ? vfs.findNode(fileId) : null;
+    if (node && isNodeConcealed(node)) return;
     connections.forEach(c => {
-        if (c.open && c.isAuthenticated) {
-            c.send({ type: type, fileId: fileId, time: time });
+        if (c.open && c.isAuthenticated && (!node || isNodeAuthorizedForConnection(node, c))) {
+            safeSend(c, { type: type, fileId: fileId, time: time });
         }
     });
 }
@@ -13408,6 +14319,12 @@ function startGuestJukeboxTrack(fileId, seekTime = 0) {
     if (!fileId || isHost) return;
     const node = (typeof findClientNode === 'function') ? findClientNode(clientVFS, fileId) : null;
     if (!node) return;
+    if (activeJukeboxDownloader) {
+        const oldFid = activeJukeboxDownloader.fileId;
+        try { activeJukeboxDownloader.abort(); } catch (e) {}
+        if (activeSwarmDownloads.get(oldFid) === activeJukeboxDownloader) activeSwarmDownloads.delete(oldFid);
+        activeJukeboxDownloader = null;
+    }
     const totalChunks = Math.max(1, Math.ceil((node.size || 0) / CHUNK_SIZE));
     const dl = new SwarmDownloader({
         fileId: node.id,
@@ -13417,6 +14334,9 @@ function startGuestJukeboxTrack(fileId, seekTime = 0) {
         totalChunks,
         isSequential: true,
         onComplete: async (blob) => {
+            if (activeSwarmDownloads.get(node.id) === dl) activeSwarmDownloads.delete(node.id);
+            if (activeJukeboxDownloader === dl) activeJukeboxDownloader = null;
+            if (dl.aborted) return;
             try {
                 let finalBlob = blob;
                 if (node.isEncrypted) {
@@ -13429,11 +14349,18 @@ function startGuestJukeboxTrack(fileId, seekTime = 0) {
                         }
                         cur = cur.parent;
                     }
-                    if (pass) {
-                        const buf = await blob.arrayBuffer();
-                        const dec = await decryptFile(buf, pass, node.salt, node.iv);
-                        finalBlob = new Blob([dec], { type: node.mime || 'audio/mpeg' });
+                    if (!pass) {
+                        showToast("Unlock the Vault folder to play encrypted Jukebox audio.", "warning");
+                        return;
                     }
+                    const buf = await blob.arrayBuffer();
+                    const dec = await decryptFile(buf, pass, node.salt, node.iv);
+                    finalBlob = new Blob([dec], { type: node.mime || 'audio/mpeg' });
+                }
+                if (dl.aborted) return;
+                clearCachedTransfer(node.id, totalChunks);
+                if (hostConnection && hostConnection.open && hasBurnPolicyInLineage(clientVFS, node.id)) {
+                    hostConnection.send({ type: 'BURN_CONSUMED', fileId: node.id });
                 }
                 const url = URL.createObjectURL(finalBlob);
                 loadJukeboxFile(node, url);
@@ -13446,8 +14373,14 @@ function startGuestJukeboxTrack(fileId, seekTime = 0) {
             } catch (err) {
                 console.warn("Guest Jukebox playback error:", err);
             }
+        },
+        onError: () => {
+            if (activeSwarmDownloads.get(node.id) === dl) activeSwarmDownloads.delete(node.id);
+            if (activeJukeboxDownloader === dl) activeJukeboxDownloader = null;
         }
     });
+    activeJukeboxDownloader = dl;
+    activeSwarmDownloads.set(node.id, dl);
     dl.start();
 }
 
@@ -13458,7 +14391,7 @@ async function handleJukeboxContext(fileId) {
         await cyberAlert("File not found in Virtual File System.", "FILE ERROR", true);
         return;
     }
-    const isAudio = file.name.match(/\.(mp3|wav|ogg|m4a|flac)$/i) || (file.mime && file.mime.startsWith('audio/'));
+    const isAudio = file.name.match(/\.(mp3|wav|ogg|m4a|flac|aac)$/i) || (file.mime && file.mime.startsWith('audio/'));
     if (!isAudio) {
         await cyberAlert("Not a supported audio file. Name: " + file.name + ", Mime: " + file.mime, "AUDIO FORMAT NOTICE");
         return;
@@ -13471,7 +14404,7 @@ async function handleJukeboxContext(fileId) {
             if (fileBlob) {
                 const url = URL.createObjectURL(fileBlob);
                 loadJukeboxFile(file, url);
-                jukeboxPlayer.play();
+                jukeboxPlayer.play().catch(e => console.warn("Jukebox play error:", e));
                 btnJukePlay.classList.add('hidden');
                 btnJukePause.classList.remove('hidden');
                 broadcastJukebox('JUKEBOX_PLAY', file.id, 0);
@@ -13490,8 +14423,10 @@ async function handleJukeboxContext(fileId) {
 const contextMenuActions = document.getElementById('context-menu');
 if (contextMenuActions) {
     const playBtn = document.createElement('div');
-    playBtn.className = 'context-menu-item';
+    playBtn.className = 'context-item';
     playBtn.id = 'ctx-juke';
+    playBtn.setAttribute('role', 'menuitem');
+    playBtn.tabIndex = -1;
     playBtn.innerHTML = '<span style="color:var(--neon-pink);">▶</span> Play in Jukebox';
     contextMenuActions.appendChild(playBtn);
     
@@ -13682,15 +14617,18 @@ function sendPongMove() {
 }
 
 function sendArcadeData(data) {
+    const payload = (data && typeof data === 'object' && !data.fromId && typeof peer !== 'undefined' && peer && peer.id)
+        ? { ...data, fromId: peer.id }
+        : data;
     if (isHost) {
-        const opponent = connections.find(c => c.peer === arcadeOpponentId);
-        if (opponent) opponent.send(data);
+        const opponent = connections.find(c => c.peer === arcadeOpponentId && c.open && c.isAuthenticated);
+        if (opponent) safeSend(opponent, payload);
     } else {
         if (hostConnection && hostConnection.open) {
             if (arcadeOpponentId === hostConnection.peer) {
-                hostConnection.send(data);
+                safeSend(hostConnection, payload);
             } else {
-                hostConnection.send({ type: 'ARCADE_RELAY', targetId: arcadeOpponentId, data: data });
+                safeSend(hostConnection, { type: 'ARCADE_RELAY', targetId: arcadeOpponentId, data: payload });
             }
         }
     }
@@ -13890,32 +14828,37 @@ function getMyAlias() {
 }
 
 async function handleArcadeNetwork(data) {
+    if (!data || typeof data !== 'object') return;
+    const senderId = data.fromId || (!isHost && typeof hostConnection !== 'undefined' && hostConnection ? hostConnection.peer : null);
+    const isCurrentOpponent = !!(isArcadeActive && arcadeOpponentId && senderId === arcadeOpponentId);
+
     if (data.type === 'ARCADE_INVITE') {
-        const inviterName = data.fromAlias || (data.fromId ? data.fromId.substring(0, 6) : "Peer");
+        const inviterName = data.fromAlias || (senderId ? senderId.substring(0, 6) : "Peer");
         const gameName = data.gameType === 'pong' ? 'Cyber-Pong' : (data.gameType === 'chess' ? 'Holo-Chess' : 'Neon-Tac-Toe');
         
         const accepted = await cyberConfirm("Arcade match request from " + inviterName + " to play " + gameName + ". Accept challenge?", "P2P ARCADE CHALLENGE");
         if (accepted) {
             if (isHost) {
-                const opponent = connections.find(c => c.peer === data.fromId);
-                if (opponent) opponent.send({ type: 'ARCADE_ACCEPT', gameType: data.gameType, fromId: peer.id, fromAlias: getMyAlias() });
+                const opponent = connections.find(c => c.peer === senderId && c.open && c.isAuthenticated);
+                if (opponent) safeSend(opponent, { type: 'ARCADE_ACCEPT', gameType: data.gameType, fromId: peer.id, fromAlias: getMyAlias() });
             } else {
-                if (hostConnection) hostConnection.send({ type: 'ARCADE_RELAY', targetId: data.fromId, data: { type: 'ARCADE_ACCEPT', gameType: data.gameType, fromId: peer.id, fromAlias: getMyAlias() } });
+                if (hostConnection && hostConnection.open) safeSend(hostConnection, { type: 'ARCADE_RELAY', targetId: senderId, data: { type: 'ARCADE_ACCEPT', gameType: data.gameType, fromId: peer.id, fromAlias: getMyAlias() } });
             }
-            openArcade(data.gameType, data.fromId, 'O', data.fromAlias || 'Opponent');
+            openArcade(data.gameType, senderId, 'O', data.fromAlias || 'Opponent');
         } else {
             if (isHost) {
-                const opponent = connections.find(c => c.peer === data.fromId);
-                if (opponent) opponent.send({ type: 'ARCADE_DECLINE', fromId: peer.id });
+                const opponent = connections.find(c => c.peer === senderId && c.open && c.isAuthenticated);
+                if (opponent) safeSend(opponent, { type: 'ARCADE_DECLINE', fromId: peer.id });
             } else {
-                if (hostConnection) hostConnection.send({ type: 'ARCADE_RELAY', targetId: data.fromId, data: { type: 'ARCADE_DECLINE', fromId: peer.id } });
+                if (hostConnection && hostConnection.open) safeSend(hostConnection, { type: 'ARCADE_RELAY', targetId: senderId, data: { type: 'ARCADE_DECLINE', fromId: peer.id } });
             }
         }
     } else if (data.type === 'ARCADE_ACCEPT') {
         showToast((data.fromAlias || 'Opponent') + " accepted!");
-        openArcade(data.gameType, data.fromId, 'X', data.fromAlias || 'Opponent');
+        openArcade(data.gameType, senderId, 'X', data.fromAlias || 'Opponent');
     } else if (data.type === 'ARCADE_DECLINE') {
         if (data.reason === 'closed') {
+            if (!isCurrentOpponent) return;
             showToast((arcadeOpponentAlias || 'Opponent') + " left the Arcade match.", "info");
             if (arcadeModal) arcadeModal.classList.add('hidden');
             isArcadeActive = false;
@@ -13925,15 +14868,19 @@ async function handleArcadeNetwork(data) {
             await cyberAlert("Arcade match request was declined.", "ARCADE STATUS");
         }
     } else if (data.type === 'ARCADE_MOVE') {
+        if (!isCurrentOpponent) return;
         if (data.gameType === 'tictactoe') {
-            arcadeBoard = data.board;
+            if (!Array.isArray(data.board) || data.board.length !== 9 || !data.board.every(cell => cell === '' || cell === 'X' || cell === 'O')) return;
+            if (data.turn !== 'X' && data.turn !== 'O') return;
+            arcadeBoard = data.board.slice();
             currentArcadeTurn = data.turn;
             renderArcadeBoard();
         } else if (data.gameType === 'pong') {
+            if (typeof data.paddleY !== 'number' || !Number.isFinite(data.paddleY)) return;
             if (myPongPaddle === 'host') pongState.guestPaddleY = data.paddleY;
             else pongState.hostPaddleY = data.paddleY;
         } else if (data.gameType === 'pong_sync') {
-            if (myPongPaddle === 'guest') {
+            if (myPongPaddle === 'guest' && typeof data.ballX === 'number' && typeof data.ballY === 'number') {
                 pongState.ballX = data.ballX;
                 pongState.ballY = data.ballY;
                 pongState.ballVX = data.ballVX;
@@ -13943,13 +14890,17 @@ async function handleArcadeNetwork(data) {
                 pongState.hostPaddleY = data.hostPaddleY;
             }
         } else if (data.gameType === 'chess') {
-            if (chessGame) {
-                selectedChessSquare = null;
-                chessGame.load(data.fen);
-                renderChess();
+            if (chessGame && typeof data.fen === 'string') {
+                try {
+                    if (chessGame.load(data.fen)) {
+                        selectedChessSquare = null;
+                        renderChess();
+                    }
+                } catch (e) {}
             }
         }
     } else if (data.type === 'ARCADE_RESET') {
+        if (!isCurrentOpponent) return;
         if (currentGameType === 'tictactoe') {
             arcadeBoard = ['', '', '', '', '', '', '', '', ''];
             currentArcadeTurn = 'X';
@@ -14054,6 +15005,7 @@ if (btnRadarArcade) {
 // =========================================================================
 
 let ecdhInitPromise = null;
+let myEcdhPublicKeyRaw = null;
 async function initEcdh() {
     try {
         if (!window.crypto || !window.crypto.subtle) return null;
@@ -14081,12 +15033,18 @@ async function initEcdh() {
 async function getExportedPublicKey() {
     const kp = await initEcdh();
     if (!kp) return null;
-    const raw = await window.crypto.subtle.exportKey("raw", kp.publicKey);
-    return Array.from(new Uint8Array(raw));
+    if (!myEcdhPublicKeyRaw) {
+        const raw = await window.crypto.subtle.exportKey("raw", kp.publicKey);
+        myEcdhPublicKeyRaw = new Uint8Array(raw);
+    }
+    return Array.from(myEcdhPublicKeyRaw);
 }
 
 async function handlePeerEcdhKey(peerId, rawPublicKeyArray) {
     try {
+        // Uncompressed P-256 points are exactly 65 bytes; reject anything else
+        // before handing it to WebCrypto.
+        if (!peerId || !Array.isArray(rawPublicKeyArray) || rawPublicKeyArray.length !== 65) return null;
         const kp = await initEcdh();
         if (!kp) return null;
         const peerKey = await window.crypto.subtle.importKey(
@@ -14104,14 +15062,9 @@ async function handlePeerEcdhKey(peerId, rawPublicKeyArray) {
             ["encrypt", "decrypt"]
         );
         peerEcdhSharedKeys.set(peerId, sharedKey);
-        
-        // Activate E2EE lock indicator in header
-        const e2eeBadge = document.getElementById('e2ee-badge');
-        if (e2eeBadge) {
-            e2eeBadge.classList.remove('hidden');
-            e2eeBadge.classList.add('active');
-            e2eeBadge.title = `E2EE Active: ECDH P-256 + AES-GCM-256 with ${peerId}`;
-        }
+        peerEcdhPublicKeys.set(peerId, Uint8Array.from(rawPublicKeyArray));
+        e2eeCapablePeers.add(peerId);
+        refreshE2eeBadge();
         if (typeof printCli === 'function') {
             printCli(`[E2EE] Zero-knowledge session key established with ${peerId}`, 'var(--neon-green)');
         }
@@ -14143,6 +15096,8 @@ async function encryptE2EE(peerId, dataBufferOrObject) {
             buffer = dataBufferOrObject;
         } else if (ArrayBuffer.isView(dataBufferOrObject)) {
             buffer = dataBufferOrObject.buffer.slice(dataBufferOrObject.byteOffset, dataBufferOrObject.byteOffset + dataBufferOrObject.byteLength);
+        } else if (typeof dataBufferOrObject === 'string') {
+            buffer = new TextEncoder().encode(dataBufferOrObject);
         } else {
             const str = JSON.stringify(dataBufferOrObject);
             buffer = new TextEncoder().encode(str);
@@ -14167,13 +15122,130 @@ async function encryptE2EE(peerId, dataBufferOrObject) {
 async function decryptE2EE(peerId, encObj) {
     const key = peerEcdhSharedKeys.get(peerId);
     if (!key) throw new Error("No shared key for peer");
+    if (!encObj || !encObj.iv || !encObj.data) throw new Error("Malformed encrypted payload");
     const iv = new Uint8Array(encObj.iv);
+    let cipher = encObj.data;
+    if (!(cipher instanceof ArrayBuffer)) {
+        if (ArrayBuffer.isView(cipher)) {
+            cipher = cipher.buffer.slice(cipher.byteOffset, cipher.byteOffset + cipher.byteLength);
+        } else if (cipher.buffer) {
+            cipher = cipher.buffer.slice(cipher.byteOffset || 0, (cipher.byteOffset || 0) + (cipher.byteLength || cipher.buffer.byteLength));
+        }
+    }
     const decrypted = await window.crypto.subtle.decrypt(
         { name: "AES-GCM", iv },
         key,
-        encObj.data
+        cipher
     );
     return decrypted;
+}
+
+// Resolve once the peer's ECDH shared key exists, so a transfer never starts
+// before the secure channel is ready (and never silently downgrades).
+const ecdhKeyWaiters = new Map();
+async function waitForEcdhKey(peerId, timeoutMs = 10000) {
+    const existing = peerEcdhSharedKeys.get(peerId);
+    if (existing) return existing;
+    const pending = ecdhKeyWaiters.get(peerId);
+    if (pending) return pending;
+    const waiter = (async () => {
+        const started = Date.now();
+        while (Date.now() - started < timeoutMs) {
+            await new Promise(resolve => setTimeout(resolve, 100));
+            const key = peerEcdhSharedKeys.get(peerId);
+            if (key) return key;
+        }
+        return null;
+    })().finally(() => { ecdhKeyWaiters.delete(peerId); });
+    ecdhKeyWaiters.set(peerId, waiter);
+    return waiter;
+}
+
+// Decrypt only after the handshake has produced this peer's key. DataChannel
+// messages can arrive in the same tick as ECDH_KEY_EXCHANGE, so a receiver
+// must not drop a valid encrypted chunk just because the key is still landing.
+async function decryptE2EEWhenReady(peerId, encObj, timeoutMs = 12000) {
+    const key = await waitForEcdhKey(peerId, timeoutMs);
+    if (!key) throw new Error('No shared key for peer');
+    return decryptE2EE(peerId, encObj);
+}
+
+async function encryptE2EEWhenReady(peerId, data, timeoutMs = 12000) {
+    const key = await waitForEcdhKey(peerId, timeoutMs);
+    if (!key) return null;
+    return encryptE2EE(peerId, data);
+}
+
+// Pairwise safety fingerprint from the two ECDH public keys (sorted so both
+// sides derive the same phrase). Public peer IDs are never used as key material.
+function compareByteArrays(a, b) {
+    const len = Math.min(a.length, b.length);
+    for (let i = 0; i < len; i++) {
+        if (a[i] !== b[i]) return a[i] - b[i];
+    }
+    return a.length - b.length;
+}
+
+// The header lock reflects live peers only; clearing all keys or losing the
+// last peer must not leave an "E2EE ACTIVE" claim on screen.
+function refreshE2eeBadge() {
+    const badge = document.getElementById('e2ee-badge');
+    if (!badge) return;
+    const activePeers = new Set();
+    try {
+        if (typeof isHost !== 'undefined' && isHost && Array.isArray(connections)) {
+            connections.filter(c => c && c.open).forEach(c => activePeers.add(c.peer));
+        }
+        if (typeof hostConnection !== 'undefined' && hostConnection && hostConnection.open) {
+            activePeers.add(hostConnection.peer);
+        }
+        if (typeof swarmConnections !== 'undefined' && Array.isArray(swarmConnections)) {
+            swarmConnections.filter(c => c && c.open).forEach(c => activePeers.add(c.peer));
+        }
+    } catch (e) {}
+    const activeKeys = Array.from(peerEcdhSharedKeys.keys()).filter(id => activePeers.has(id));
+    const badgeLabel = badge.querySelector('span');
+    if (activeKeys.length > 0) {
+        const total = activePeers.size;
+        const allKeyed = total <= activeKeys.length;
+        badge.classList.remove('hidden');
+        badge.classList.add('active');
+        if (badgeLabel) badgeLabel.textContent = allKeyed ? 'E2EE LOCKED' : `E2EE ${activeKeys.length}/${total}`;
+        badge.title = allKeyed
+            ? `E2EE Active: AES-GCM-256 (ECDH P-256) for direct file chunks + whispers with ${activeKeys.length} peer${activeKeys.length === 1 ? '' : 's'}. Guest↔guest whispers relayed through the host are visible to the host.`
+            : `E2EE with ${activeKeys.length} of ${total} active peers. ${total - activeKeys.length} legacy peer(s) use WebRTC transport encryption only. Guest↔guest whispers relayed through the host are visible to the host.`;
+    } else {
+        badge.classList.add('hidden');
+        badge.classList.remove('active');
+        if (badgeLabel) badgeLabel.textContent = 'E2EE LOCKED';
+    }
+}
+
+// A peer that has sent ECDH must never be allowed to fall back to plaintext,
+// even if its key derivation is still in flight. Legacy peers (no handshake at
+// all) remain readable for rolling compatibility.
+function peerRequiresE2EE(peerId) {
+    return !!(peerId && (peerEcdhSharedKeys.has(peerId) || e2eeCapablePeers.has(peerId)));
+}
+
+async function computePeerSafetyFingerprint(peerId) {
+    try {
+        const peerPub = peerEcdhPublicKeys.get(peerId);
+        if (!peerPub) return null;
+        const myPubArr = await getExportedPublicKey();
+        if (!myPubArr) return null;
+        const myPub = new Uint8Array(myPubArr);
+        const ordered = compareByteArrays(myPub, peerPub) <= 0 ? [myPub, peerPub] : [peerPub, myPub];
+        const combined = new Uint8Array(ordered[0].length + ordered[1].length);
+        combined.set(ordered[0], 0);
+        combined.set(ordered[1], ordered[0].length);
+        const digest = await window.crypto.subtle.digest('SHA-256', combined);
+        const digestHex = Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
+        return await generateSafetyFingerprint('ECDH-P256|' + digestHex);
+    } catch (err) {
+        console.warn('Safety fingerprint error:', err);
+        return null;
+    }
 }
 
 // Auto-initialize ECDH keypair in background
@@ -14185,46 +15257,78 @@ initEcdh();
 // =========================================================================
 
 const activeTransferMetaCache = new Map();
+const transferClearVersions = new Map();
 let metaCacheSaveTimer = null;
 
 async function flushTransferMetaCache() {
     metaCacheSaveTimer = null;
-    for (const [metaKey, meta] of activeTransferMetaCache.entries()) {
+    for (const [metaKey, meta] of Array.from(activeTransferMetaCache.entries())) {
+        const fid = meta && meta.fileId ? meta.fileId : metaKey.replace(/^transfer_meta_/, '');
+        const versionBefore = transferClearVersions.get(fid) || 0;
         try {
+            if ((transferClearVersions.get(fid) || 0) !== versionBefore || !activeTransferMetaCache.has(metaKey)) continue;
             await localforage.setItem(metaKey, meta);
+            // If clearCachedTransfer ran while setItem was in flight, delete the resurrected key
+            if ((transferClearVersions.get(fid) || 0) !== versionBefore) {
+                await localforage.removeItem(metaKey).catch(() => {});
+            }
         } catch(e) {}
     }
 }
 
 async function saveChunkToCache(fileId, chunkIndex, chunkData, meta = {}) {
     if (typeof localforage === 'undefined') return;
+    const versionAtStart = transferClearVersions.get(fileId) || 0;
+    const metaKey = `transfer_meta_${fileId}`;
+    // Synchronously reserve or update the in-memory metadata object BEFORE any await
+    // so concurrent first-wave chunk writes never overwrite each other's receivedIndices.
+    let transferMeta = activeTransferMetaCache.get(metaKey);
+    if (!transferMeta) {
+        transferMeta = {
+            fileId,
+            name: meta.name || 'file',
+            mime: meta.mime || 'application/octet-stream',
+            size: meta.size || 0,
+            totalChunks: meta.totalChunks || 1,
+            receivedIndices: [],
+            isEncrypted: meta.isEncrypted || false,
+            salt: meta.salt || null,
+            iv: meta.iv || null,
+            updatedAt: Date.now(),
+            _hydratedFromDb: false
+        };
+        activeTransferMetaCache.set(metaKey, transferMeta);
+    }
     try {
+        if (!transferMeta._hydratedFromDb) {
+            transferMeta._hydratedFromDb = true;
+            const existing = await localforage.getItem(metaKey);
+            if ((transferClearVersions.get(fileId) || 0) !== versionAtStart) return;
+            if (existing && Array.isArray(existing.receivedIndices)) {
+                existing.receivedIndices.forEach(idx => {
+                    if (!transferMeta.receivedIndices.includes(idx)) {
+                        transferMeta.receivedIndices.push(idx);
+                    }
+                });
+            }
+        }
+        if ((transferClearVersions.get(fileId) || 0) !== versionAtStart) return;
         await localforage.setItem(`chunk_${fileId}_${chunkIndex}`, chunkData);
-        const metaKey = `transfer_meta_${fileId}`;
-        let transferMeta = activeTransferMetaCache.get(metaKey);
-        if (!transferMeta) {
-            transferMeta = await localforage.getItem(metaKey) || {
-                fileId,
-                name: meta.name || 'file',
-                mime: meta.mime || 'application/octet-stream',
-                size: meta.size || 0,
-                totalChunks: meta.totalChunks || 1,
-                receivedIndices: [],
-                isEncrypted: meta.isEncrypted || false,
-                salt: meta.salt || null,
-                iv: meta.iv || null,
-                updatedAt: Date.now()
-            };
-            activeTransferMetaCache.set(metaKey, transferMeta);
+        if ((transferClearVersions.get(fileId) || 0) !== versionAtStart) {
+            // Transfer was cleared/burned while chunk write was in flight; scrub the stale chunk
+            await localforage.removeItem(`chunk_${fileId}_${chunkIndex}`).catch(() => {});
+            return;
         }
-        if (!transferMeta.receivedIndices.includes(chunkIndex)) {
-            transferMeta.receivedIndices.push(chunkIndex);
+        const liveMeta = activeTransferMetaCache.get(metaKey) || transferMeta;
+        activeTransferMetaCache.set(metaKey, liveMeta);
+        if (!liveMeta.receivedIndices.includes(chunkIndex)) {
+            liveMeta.receivedIndices.push(chunkIndex);
         }
-        transferMeta.updatedAt = Date.now();
+        liveMeta.updatedAt = Date.now();
         if (!metaCacheSaveTimer) {
             metaCacheSaveTimer = setTimeout(flushTransferMetaCache, 500);
         }
-        return transferMeta;
+        return liveMeta;
     } catch (e) {
         console.warn("saveChunkToCache failed:", e);
     }
@@ -14274,15 +15378,16 @@ async function assembleFileFromCache(fileId) {
 async function clearCachedTransfer(fileId, totalChunks = 0) {
     if (typeof localforage === 'undefined') return;
     try {
+        transferClearVersions.set(fileId, (transferClearVersions.get(fileId) || 0) + 1);
         const metaKey = `transfer_meta_${fileId}`;
-        if (metaCacheSaveTimer && activeTransferMetaCache.has(metaKey)) {
+        const cachedMeta = activeTransferMetaCache.get(metaKey);
+        activeTransferMetaCache.delete(metaKey);
+        if (metaCacheSaveTimer && activeTransferMetaCache.size === 0) {
             clearTimeout(metaCacheSaveTimer);
             metaCacheSaveTimer = null;
         }
-        const cachedMeta = activeTransferMetaCache.get(metaKey);
-        activeTransferMetaCache.delete(metaKey);
         const meta = cachedMeta || await localforage.getItem(metaKey);
-        const count = meta ? meta.totalChunks : totalChunks;
+        const count = Math.max(meta ? (Number(meta.totalChunks) || 0) : 0, Number(totalChunks) || 0);
         for (let i = 0; i < count; i++) {
             await localforage.removeItem(`chunk_${fileId}_${i}`);
         }
@@ -14323,12 +15428,14 @@ function broadcastNetworkMap() {
 }
 
 function registerSwarmAnnounce(peerId, fileId, totalChunks, name, mime, size) {
+    const safeTotal = Math.min(Math.max(0, Math.floor(Number(totalChunks) || 0)), 100000);
+    if (!peerId || !fileId || safeTotal <= 0) return;
     const key = `${peerId}:${fileId}`;
     if (!swarmBitfields.has(key)) {
         swarmBitfields.set(key, new Set());
     }
     const bitfield = swarmBitfields.get(key);
-    for (let i = 0; i < totalChunks; i++) {
+    for (let i = 0; i < safeTotal; i++) {
         bitfield.add(i);
     }
 }
@@ -14419,25 +15526,33 @@ function broadcastSwarmHave(fileId, chunkIndex, totalChunks) {
 
 async function handleHostSwarmChunkRequest(conn, fileId, chunkIndex) {
     if (!conn || !conn.isAuthenticated) return;
+    if (!Number.isInteger(chunkIndex) || chunkIndex < 0) return;
     const node = vfs.findNode(fileId);
     if (!node || node.type !== 'file' || !isNodeAuthorizedForConnection(node, conn)) return;
     try {
         let blob = node.fileObj;
-        if (node.isNative) blob = await getDecryptedFileObj(node);
+        if (node.isNative) blob = await getCachedNativeDecryptedBlob(node);
         if (!blob) return;
 
         const start = chunkIndex * CHUNK_SIZE;
+        if (blob.size === 0 ? chunkIndex !== 0 : start >= blob.size) return;
         const end = Math.min(start + CHUNK_SIZE, blob.size);
         const slice = blob.slice(start, end);
         const arrayBuffer = await slice.arrayBuffer();
 
         if (conn && conn.open) {
+            const encryptedChunk = await encryptE2EEWhenReady(conn.peer, arrayBuffer);
+            if (!encryptedChunk) return;
             conn.send({
                 type: 'SWARM_CHUNK_DATA',
                 fileId: fileId,
                 chunkIndex: chunkIndex,
-                chunk: arrayBuffer
+                chunk: encryptedChunk.data,
+                iv: encryptedChunk.iv,
+                e2ee: true
             });
+            // Count a streamed file once per channel for burn acknowledgement.
+            markBurnDelivery(conn, fileId, true);
             const now = Date.now();
             if (window.triggerCyberspaceBeam && (!conn._lastBeamTime || now - conn._lastBeamTime > 250)) {
                 conn._lastBeamTime = now;
@@ -14455,6 +15570,10 @@ const MAX_SEEDED_SWARM_BYTES = 150 * 1024 * 1024;
 
 function cacheSeededSwarmFile(fileId, blob, meta = {}) {
     if (!fileId || !blob) return;
+    if (blob.size > MAX_SEEDED_SWARM_BYTES) return;
+    if (seededSwarmFiles.has(fileId)) {
+        seededSwarmFiles.delete(fileId);
+    }
     let currentBytes = 0;
     seededSwarmFiles.forEach(entry => { currentBytes += (entry.size || 0); });
     while (currentBytes + blob.size > MAX_SEEDED_SWARM_BYTES && seededSwarmFiles.size > 0) {
@@ -14541,7 +15660,8 @@ function isGuestSwarmFileSafeForDirectPeers(fileId) {
     while (current) {
         if (current.isVault || current.isLocked || current.isSecured || current.isNuclear ||
             current.isNative || current.isNativeRoot || current.isHidden || current.isHoneyPot ||
-            current.hasPassword || current.password) return false;
+            current.hasPassword || current.password ||
+            current.isBurn || current.burnMaxDownloads || current.burnExpiresAt) return false;
         current = current.parent;
     }
     return true;
@@ -14587,20 +15707,26 @@ async function handleGuestSwarmChunkRequest(conn, fileId, chunkIndex, requesterP
         }
 
         if (chunkData && conn && conn.open) {
+            const encryptedChunk = await encryptE2EEWhenReady(conn.peer, chunkData);
+            if (!encryptedChunk) return;
             if (requesterPeer && conn === hostConnection) {
                 conn.send({
                     type: 'SWARM_RELAY_CHUNK',
                     targetPeer: requesterPeer,
                     fileId: fileId,
                     chunkIndex: chunkIndex,
-                    chunk: chunkData
+                    chunk: encryptedChunk.data,
+                    iv: encryptedChunk.iv,
+                    e2ee: true
                 });
             } else {
                 conn.send({
                     type: 'SWARM_CHUNK_DATA',
                     fileId: fileId,
                     chunkIndex: chunkIndex,
-                    chunk: chunkData,
+                    chunk: encryptedChunk.data,
+                    iv: encryptedChunk.iv,
+                    e2ee: true,
                     fromPeer: (typeof peer !== 'undefined' && peer) ? peer.id : null
                 });
             }
@@ -14716,8 +15842,6 @@ class SwarmDownloader {
                 }
                 if (this.completedIndices.size > 0 && this.completedIndices.size < this.totalChunks) {
                     showToast(`⚡ Resumed "${this.fileName}" (${this.completedIndices.size}/${this.totalChunks} chunks from cache)`);
-                    const initialBytes = this.completedIndices.size * CHUNK_SIZE;
-                    updateTransferProgress(this.fileId, initialBytes, this.fileSize);
                 }
             }
         } catch (e) {
@@ -14940,18 +16064,21 @@ class SwarmDownloader {
             if (fromCache) fullBlob = fromCache.blob;
         }
 
+        if (this.aborted) return;
         if (fullBlob) {
             // Keep in RAM Seeder Cache so this guest seeds chunks to subsequent peers!
-            cacheSeededSwarmFile(this.fileId, fullBlob, {
-                name: this.fileName,
-                mime: this.fileMime,
-                size: this.fileSize,
-                totalChunks: this.totalChunks
-            });
-            if (this.onComplete) {
+            if (isGuestSwarmFileSafeForDirectPeers(this.fileId)) {
+                cacheSeededSwarmFile(this.fileId, fullBlob, {
+                    name: this.fileName,
+                    mime: this.fileMime,
+                    size: this.fileSize,
+                    totalChunks: this.totalChunks
+                });
+            }
+            if (this.onComplete && !this.aborted) {
                 try { this.onComplete(fullBlob); } catch(e) { console.error("onComplete error:", e); }
             }
-        } else if (this.onError) {
+        } else if (this.onError && !this.aborted) {
             this.onError("Failed to assemble complete file blob");
         }
     }
@@ -15053,6 +16180,7 @@ let currentMediaNodeMeta = null;
 
 async function startMediaStream(fileId, name, mime, size) {
     previewModal.classList.add('hidden');
+    revokeActiveMediaModalUrls();
     mediaModal.classList.remove('hidden');
     mediaTitle.innerText = name;
     mediaContainer.innerHTML = '';
@@ -15082,9 +16210,9 @@ async function startMediaStream(fileId, name, mime, size) {
     const streamChunks = new Array(totalChunks);
     let receivedCount = 0;
 
-    const lowerName = name.toLowerCase();
-    const isVideo = (mime && mime.startsWith('video/')) || lowerName.endsWith('.mp4') || lowerName.endsWith('.webm') || lowerName.endsWith('.ogg') || lowerName.endsWith('.mov');
-    const isAudio = (mime && mime.startsWith('audio/')) || lowerName.endsWith('.mp3') || lowerName.endsWith('.wav') || lowerName.endsWith('.m4a') || lowerName.endsWith('.flac');
+    const lowerName = (name || '').toLowerCase();
+    const isVideo = (mime && mime.startsWith('video/')) || lowerName.endsWith('.mp4') || lowerName.endsWith('.webm') || lowerName.endsWith('.ogg') || lowerName.endsWith('.mov') || lowerName.endsWith('.mkv');
+    const isAudio = (mime && mime.startsWith('audio/')) || lowerName.endsWith('.mp3') || lowerName.endsWith('.wav') || lowerName.endsWith('.m4a') || lowerName.endsWith('.flac') || lowerName.endsWith('.aac');
 
     if (isVideo) {
         mediaContainer.innerHTML = `<video id="active-stream-media" controls autoplay playsinline style="width:100%; max-height:70vh; display:block; background:#000;"></video>`;
@@ -15158,6 +16286,7 @@ async function startMediaStream(fileId, name, mime, size) {
             }
         },
         onComplete: async (rawBlob) => {
+            if (downloader.aborted || activeMediaStreamDownloader !== downloader) return;
             let fullBlob = rawBlob;
             if (isEncryptedStream && streamNode) {
                 let pass = typeof clientUnlockedVaults[fileId] === 'string' ? clientUnlockedVaults[fileId] : null;
@@ -15174,6 +16303,7 @@ async function startMediaStream(fileId, name, mime, size) {
                 if (!pass) {
                     pass = await cyberPrompt(`Enter password to decrypt stream "${name}":`, "", "VAULT DECRYPTION");
                 }
+                if (downloader.aborted || activeMediaStreamDownloader !== downloader) return;
                 if (!pass) {
                     if (bufferDetail) {
                         bufferDetail.textContent = 'DECRYPTION CANCELLED';
@@ -15185,6 +16315,7 @@ async function startMediaStream(fileId, name, mime, size) {
                 try {
                     const buf = await rawBlob.arrayBuffer();
                     const decBuf = await decryptFile(buf, pass, streamNode.salt, streamNode.iv);
+                    if (downloader.aborted || activeMediaStreamDownloader !== downloader) return;
                     fullBlob = new Blob([decBuf], { type: mime });
                 } catch (decErr) {
                     if (bufferDetail) {
@@ -15195,6 +16326,7 @@ async function startMediaStream(fileId, name, mime, size) {
                     return;
                 }
             }
+            if (downloader.aborted || activeMediaStreamDownloader !== downloader) return;
             if (fileId && hostConnection && hostConnection.open && hasBurnPolicyInLineage(clientVFS, fileId)) {
                 hostConnection.send({ type: 'BURN_CONSUMED', fileId: fileId });
             }
@@ -15241,6 +16373,9 @@ async function startMediaStream(fileId, name, mime, size) {
                 btnDownloadMedia.download = name;
                 btnDownloadMedia.style.display = 'block';
                 btnDownloadMedia.textContent = 'DOWNLOAD BUFFERED FILE';
+            }
+            if (typeof clearCachedTransfer === 'function') {
+                clearCachedTransfer(fileId, totalChunks);
             }
             activeMediaStreamDownloader = null;
         },
@@ -15330,87 +16465,213 @@ function handleRemotePadCodeOutput(data) {
 function runJavaScriptInWorker(code, timeoutMs = 5000) {
     return new Promise((resolve) => {
         if (activeJsWorker) {
-            if (activeJsWorker._watchdog) clearTimeout(activeJsWorker._watchdog);
-            if (activeJsWorker._workerUrl) URL.revokeObjectURL(activeJsWorker._workerUrl);
-            try { activeJsWorker.terminate(); } catch (e) {}
-            if (typeof activeJsWorker._resolve === 'function') {
-                activeJsWorker._resolve({ logs: [{ level: 'warn', text: 'Execution superseded by new run.' }], execMs: 0 });
-            }
+            try { activeJsWorker.cleanup(true); } catch (e) {}
             activeJsWorker = null;
         }
         const startTime = performance.now();
         const logs = [];
-        const workerSrc = `
-            const formatVal = (v) => {
+        const MAX_JS_LOGS = 500;
+        let logTruncated = false;
+        let settled = false;
+        const runToken = 'lc_js_' + Math.random().toString(36).slice(2) + '_' + Date.now();
+
+        // Execute collaborator JS inside an opaque-origin sandboxed iframe
+        // (sandbox="allow-scripts" WITHOUT allow-same-origin) + strict CSP so it
+        // has ZERO access to Local-Cast's indexedDB, localStorage, cookies, DOM, or network.
+        const iframe = document.createElement('iframe');
+        iframe.setAttribute('sandbox', 'allow-scripts');
+        iframe.setAttribute('aria-hidden', 'true');
+        iframe.style.cssText = 'position:fixed;width:0;height:0;border:0;opacity:0;pointer-events:none;';
+
+        const innerScript = `
+            const TOKEN = ${JSON.stringify(runToken)};
+            const MAX_LOGS = ${MAX_JS_LOGS};
+            let sentLogs = 0;
+            let activeWorker = null;
+            let workerUrl = null;
+
+            function postOut(msg) {
+                try { parent.postMessage(Object.assign({ token: TOKEN }, msg), '*'); } catch (e) {}
+            }
+            function formatVal(v) {
                 if (v === undefined) return 'undefined';
                 if (v === null) return 'null';
                 if (typeof v === 'object') {
                     try { return JSON.stringify(v, null, 2); } catch (e) { return String(v); }
                 }
                 return String(v);
-            };
-            const sendLog = (level, args) => {
-                self.postMessage({ type: 'log', level, text: args.map(formatVal).join(' ') });
-            };
-            console.log = (...args) => sendLog('log', args);
-            console.info = (...args) => sendLog('log', args);
-            console.warn = (...args) => sendLog('warn', args);
-            console.error = (...args) => sendLog('error', args);
+            }
+            function emitLog(level, text) {
+                if (sentLogs < MAX_LOGS) {
+                    sentLogs++;
+                    postOut({ type: 'log', level, text });
+                } else if (sentLogs === MAX_LOGS) {
+                    sentLogs++;
+                    postOut({ type: 'log', level: 'warn', text: '[Output truncated at ' + MAX_LOGS + ' lines]' });
+                }
+            }
+            function cleanupInner() {
+                if (activeWorker) {
+                    try { activeWorker.terminate(); } catch (e) {}
+                    activeWorker = null;
+                }
+                if (workerUrl) {
+                    try { URL.revokeObjectURL(workerUrl); } catch (e) {}
+                    workerUrl = null;
+                }
+            }
 
-            self.onmessage = async (e) => {
+            async function runDirect(code) {
+                const sendLog = (level, args) => emitLog(level, args.map(formatVal).join(' '));
+                console.log = (...args) => sendLog('log', args);
+                console.info = (...args) => sendLog('log', args);
+                console.warn = (...args) => sendLog('warn', args);
+                console.error = (...args) => sendLog('error', args);
                 try {
                     const AsyncFunction = Object.getPrototypeOf(async function(){}).constructor;
-                    const fn = new AsyncFunction(e.data.code);
+                    const fn = new AsyncFunction(code);
                     const result = await fn();
-                    if (result !== undefined) {
-                        sendLog('log', ['↵ Return:', result]);
-                    }
-                    self.postMessage({ type: 'done' });
+                    if (result !== undefined) sendLog('log', ['↵ Return:', result]);
                 } catch (err) {
                     sendLog('error', [err && err.stack ? err.stack : String(err)]);
-                    self.postMessage({ type: 'done' });
                 }
-            };
+                postOut({ type: 'done' });
+            }
+
+            window.addEventListener('message', (e) => {
+                if (!e.data || e.data.token !== TOKEN) return;
+                if (e.data.type === 'terminate') {
+                    cleanupInner();
+                    return;
+                }
+                if (e.data.type !== 'run') return;
+                const userCode = String(e.data.code || '');
+                // Prefer a Blob Worker inside this opaque-origin iframe so infinite
+                // loops stay off the UI thread and can be terminated by watchdog.
+                try {
+                    const workerSrc = \`
+                        const MAX_W_LOGS = ${MAX_JS_LOGS};
+                        let wLogs = 0;
+                        const formatVal = (v) => {
+                            if (v === undefined) return 'undefined';
+                            if (v === null) return 'null';
+                            if (typeof v === 'object') {
+                                try { return JSON.stringify(v, null, 2); } catch (e) { return String(v); }
+                            }
+                            return String(v);
+                        };
+                        const sendLog = (level, args) => {
+                            if (wLogs < MAX_W_LOGS) {
+                                wLogs++;
+                                self.postMessage({ type: 'log', level, text: args.map(formatVal).join(' ') });
+                            } else if (wLogs === MAX_W_LOGS) {
+                                wLogs++;
+                                self.postMessage({ type: 'log', level: 'warn', text: '[Output truncated at ' + MAX_W_LOGS + ' lines]' });
+                            }
+                        };
+                        console.log = (...args) => sendLog('log', args);
+                        console.info = (...args) => sendLog('log', args);
+                        console.warn = (...args) => sendLog('warn', args);
+                        console.error = (...args) => sendLog('error', args);
+                        self.onmessage = async (ev) => {
+                            try {
+                                const AsyncFunction = Object.getPrototypeOf(async function(){}).constructor;
+                                const fn = new AsyncFunction(ev.data.code);
+                                const result = await fn();
+                                if (result !== undefined) sendLog('log', ['↵ Return:', result]);
+                                self.postMessage({ type: 'done' });
+                            } catch (err) {
+                                sendLog('error', [err && err.stack ? err.stack : String(err)]);
+                                self.postMessage({ type: 'done' });
+                            }
+                        };
+                    \`;
+                    const blob = new Blob([workerSrc], { type: 'application/javascript' });
+                    workerUrl = URL.createObjectURL(blob);
+                    activeWorker = new Worker(workerUrl);
+                    activeWorker.onmessage = (wev) => {
+                        const msg = wev.data;
+                        if (!msg) return;
+                        if (msg.type === 'log') {
+                            emitLog(msg.level, msg.text);
+                        } else if (msg.type === 'done') {
+                            cleanupInner();
+                            postOut({ type: 'done' });
+                        }
+                    };
+                    activeWorker.onerror = (werr) => {
+                        cleanupInner();
+                        emitLog('error', (werr && werr.message) ? werr.message : 'Worker runtime error');
+                        postOut({ type: 'done' });
+                    };
+                    activeWorker.postMessage({ code: userCode });
+                } catch (workerErr) {
+                    cleanupInner();
+                    runDirect(userCode);
+                }
+            });
+            postOut({ type: 'ready' });
         `;
-        const blob = new Blob([workerSrc], { type: 'application/javascript' });
-        const workerUrl = URL.createObjectURL(blob);
-        const worker = new Worker(workerUrl);
-        worker._workerUrl = workerUrl;
-        worker._resolve = resolve;
-        activeJsWorker = worker;
 
-        const watchdog = setTimeout(() => {
-            try { worker.terminate(); } catch (e) {}
-            URL.revokeObjectURL(workerUrl);
-            if (activeJsWorker === worker) activeJsWorker = null;
-            logs.push({ level: 'error', text: `⏱️ Execution terminated: Exceeded ${timeoutMs / 1000}s sandbox timeout (infinite loop protection).` });
-            resolve({ logs, execMs: Math.round(performance.now() - startTime) });
-        }, timeoutMs);
-        worker._watchdog = watchdog;
+        iframe.srcdoc = '<!DOCTYPE html><html><head><meta charset="utf-8">' +
+            '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\' \'unsafe-eval\' blob:; worker-src blob:; connect-src \'none\'; img-src \'none\'; frame-src \'none\';">' +
+            '</head><body><script>' + innerScript.replace(/<\/script/gi, '<\\/script') + '<' + '/script></body></html>';
 
-        worker.onmessage = (e) => {
+        let watchdog = null;
+        const onMessage = (e) => {
+            if (e.source !== iframe.contentWindow || !e.data || e.data.token !== runToken) return;
             const msg = e.data;
-            if (msg.type === 'log') {
-                logs.push({ level: msg.level, text: msg.text });
+            if (msg.type === 'ready') {
+                try {
+                    iframe.contentWindow.postMessage({ type: 'run', token: runToken, code }, '*');
+                } catch (err) {
+                    logs.push({ level: 'error', text: 'Sandbox launch failed: ' + err.message });
+                    runner.cleanup(false);
+                }
+            } else if (msg.type === 'log') {
+                if (logs.length < MAX_JS_LOGS) {
+                    logs.push({ level: msg.level, text: String(msg.text ?? '') });
+                } else if (!logTruncated) {
+                    logTruncated = true;
+                    logs.push({ level: 'warn', text: `[Output truncated at ${MAX_JS_LOGS} lines]` });
+                }
             } else if (msg.type === 'done') {
-                clearTimeout(watchdog);
-                try { worker.terminate(); } catch (err) {}
-                URL.revokeObjectURL(workerUrl);
-                activeJsWorker = null;
-                resolve({ logs, execMs: Math.round(performance.now() - startTime) });
+                runner.cleanup(false);
             }
         };
 
-        worker.onerror = (err) => {
-            clearTimeout(watchdog);
-            try { worker.terminate(); } catch (e) {}
-            URL.revokeObjectURL(workerUrl);
-            activeJsWorker = null;
-            logs.push({ level: 'error', text: err.message || 'Worker runtime error' });
-            resolve({ logs, execMs: Math.round(performance.now() - startTime) });
+        const runner = {
+            cleanup(superseded = false) {
+                if (settled) return;
+                settled = true;
+                if (watchdog) {
+                    clearTimeout(watchdog);
+                    watchdog = null;
+                }
+                window.removeEventListener('message', onMessage);
+                try {
+                    if (iframe.contentWindow) {
+                        iframe.contentWindow.postMessage({ type: 'terminate', token: runToken }, '*');
+                    }
+                } catch (e) {}
+                if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+                if (activeJsWorker === runner) activeJsWorker = null;
+                if (superseded) {
+                    resolve({ logs: [{ level: 'warn', text: 'Execution superseded by new run.' }], execMs: 0 });
+                } else {
+                    resolve({ logs, execMs: Math.round(performance.now() - startTime) });
+                }
+            }
         };
 
-        worker.postMessage({ code });
+        activeJsWorker = runner;
+        window.addEventListener('message', onMessage);
+        watchdog = setTimeout(() => {
+            logs.push({ level: 'error', text: `⏱️ Execution terminated: Exceeded ${timeoutMs / 1000}s sandbox timeout (infinite loop protection).` });
+            runner.cleanup(false);
+        }, timeoutMs);
+
+        document.body.appendChild(iframe);
     });
 }
 
@@ -15624,8 +16885,11 @@ function getActiveMediaPlayerElement() {
 
 function broadcastWatchPartyPacket(packet) {
     if (isHost) {
+        const wpNode = (packet && packet.fileId && typeof vfs !== 'undefined' && vfs)
+            ? vfs.findNode(packet.fileId)
+            : null;
         connections.forEach(c => {
-            if (c.open && c.isAuthenticated) {
+            if (c.open && c.isAuthenticated && (!wpNode || isNodeAuthorizedForConnection(wpNode, c))) {
                 safeSend(c, packet);
             }
         });
@@ -15704,6 +16968,7 @@ async function startWatchPartyForNode(node) {
     if (isHost) {
         try {
             const decryptedObj = await getDecryptedFileObj(node);
+            revokeActiveMediaModalUrls();
             const url = URL.createObjectURL(decryptedObj);
             mediaModal.classList.remove('hidden');
             mediaTitle.innerText = node.name;
@@ -15768,8 +17033,20 @@ function spawnWatchPartyReaction(emoji, senderName) {
     }, 2700);
 }
 
-async function handleIncomingWatchPartyMessage(data) {
+async function handleIncomingWatchPartyMessage(data, conn = null) {
     if (!data) return;
+    // A guest may only start/sync a party for a file it is authorized to read.
+    // The host must enforce this before decrypting or announcing the filename.
+    if (isHost && conn && (data.type === 'WATCH_PARTY_START' || data.type === 'WATCH_PARTY_SYNC')) {
+        const targetId = data.fileId || watchPartyFileId;
+        const requestedNode = targetId ? vfs.findNode(targetId) : null;
+        if (!requestedNode || requestedNode.type !== 'file' || !isNodeAuthorizedForConnection(requestedNode, conn)) {
+            if (data.type === 'WATCH_PARTY_START') {
+                showToast('Watch Party denied: file is locked or unauthorized.', 'warning');
+            }
+            return;
+        }
+    }
     if (data.type === 'WATCH_PARTY_REACT') {
         if (!mediaModal.classList.contains('hidden')) {
             spawnWatchPartyReaction(data.emoji || '🍿', data.sender || 'Peer');
@@ -15798,22 +17075,35 @@ async function handleIncomingWatchPartyMessage(data) {
 
         if (isHost) {
             const node = vfs.findNode(data.fileId);
-            if (node && node.type === 'file') {
-                const decryptedObj = await getDecryptedFileObj(node);
-                const url = URL.createObjectURL(decryptedObj);
-                mediaModal.classList.remove('hidden');
-                mediaTitle.innerText = node.name;
-                mediaContainer.innerHTML = '';
-                const lowerName = (node.name || '').toLowerCase();
-                if ((node.mime && node.mime.startsWith('video/')) || /\.(mp4|webm|ogg|mov|mkv)$/i.test(lowerName)) {
-                    mediaContainer.innerHTML = `<video id="active-stream-media" src="${url}" controls autoplay playsinline style="width:100%; max-height:70vh; display:block; background:#000;"></video>`;
-                } else {
-                    mediaContainer.innerHTML = `<div style="padding: 2rem; text-align: center;"><audio id="active-stream-media" src="${url}" controls autoplay style="width:100%;"></audio></div>`;
-                }
-                const mediaEl = getActiveMediaPlayerElement();
-                if (mediaEl) {
-                    bindWatchPartyMediaEvents(mediaEl);
-                    mediaEl.onloadedmetadata = () => applyPendingWatchPartyState(mediaEl);
+            if (node && node.type === 'file' && isNodeAuthorizedForConnection(node, conn)) {
+                try {
+                    const decryptedObj = await getDecryptedFileObj(node);
+                    revokeActiveMediaModalUrls();
+                    const url = URL.createObjectURL(decryptedObj);
+                    currentMediaNodeMeta = { id: node.id, name: node.name, mime: node.mime, size: node.size };
+                    mediaModal.classList.remove('hidden');
+                    mediaTitle.innerText = node.name;
+                    mediaContainer.innerHTML = '';
+                    const bufferContainer = document.getElementById('stream-buffer-container');
+                    if (bufferContainer) bufferContainer.classList.add('hidden');
+                    if (btnDownloadMedia) {
+                        btnDownloadMedia.href = url;
+                        btnDownloadMedia.download = node.name;
+                        btnDownloadMedia.style.display = 'block';
+                    }
+                    const lowerName = (node.name || '').toLowerCase();
+                    if ((node.mime && node.mime.startsWith('video/')) || /\.(mp4|webm|ogg|mov|mkv)$/i.test(lowerName)) {
+                        mediaContainer.innerHTML = `<video id="active-stream-media" src="${url}" controls autoplay playsinline style="width:100%; max-height:70vh; display:block; background:#000;"></video>`;
+                    } else {
+                        mediaContainer.innerHTML = `<div style="padding: 2rem; text-align: center;"><audio id="active-stream-media" src="${url}" controls autoplay style="width:100%;"></audio></div>`;
+                    }
+                    const mediaEl = getActiveMediaPlayerElement();
+                    if (mediaEl) {
+                        bindWatchPartyMediaEvents(mediaEl);
+                        mediaEl.onloadedmetadata = () => applyPendingWatchPartyState(mediaEl);
+                    }
+                } catch (e) {
+                    showToast('Watch Party could not open media: ' + e.message, 'error');
                 }
             }
         } else {
@@ -16664,18 +17954,24 @@ function closeJoinRoomModal() {
     if (modal) modal.classList.add('hidden');
 }
 
+function getRoomDestination(inputValue) {
+    const raw = extractRoomParam(inputValue);
+    const normalized = normalizeRoomPeerId(raw);
+    if (!raw || !normalized) return '';
+    const destParam = normalized.startsWith('lc_room_') ? formatRoomDisplayCode(normalized) : normalized;
+    return `${window.location.origin}${window.location.pathname}?room=${encodeURIComponent(destParam)}`;
+}
+
 function submitJoinRoomModal() {
     const inp = document.getElementById('join-room-code-input');
     if (!inp) return;
-    const raw = extractRoomParam(inp.value);
-    const normalized = normalizeRoomPeerId(raw);
-    if (!raw || !normalized) {
+    const destination = getRoomDestination(inp.value);
+    if (!destination) {
         showToast('Enter a valid Room Code (min 3 letters/numbers) or ?room= invite link.');
         return;
     }
-    const destParam = normalized.startsWith('lc_room_') ? formatRoomDisplayCode(normalized) : normalized;
     closeJoinRoomModal();
-    window.location.href = `${window.location.origin}${window.location.pathname}?room=${encodeURIComponent(destParam)}`;
+    window.location.href = destination;
 }
 
 const btnJoinRoomHeader = document.getElementById('btn-join-room-header');
@@ -16684,7 +17980,15 @@ const btnCancelJoinRoom = document.getElementById('btn-cancel-join-room');
 const btnConfirmJoinRoom = document.getElementById('btn-confirm-join-room');
 const joinRoomCodeInput = document.getElementById('join-room-code-input');
 
-if (btnJoinRoomHeader) btnJoinRoomHeader.addEventListener('click', openJoinRoomModal);
+if (btnJoinRoomHeader) {
+    btnJoinRoomHeader.addEventListener('click', () => {
+        if (document.body.classList.contains('guest-disconnected')) {
+            focusGuestJoinInput();
+        } else {
+            openJoinRoomModal();
+        }
+    });
+}
 if (btnCloseJoinRoom) btnCloseJoinRoom.addEventListener('click', closeJoinRoomModal);
 if (btnCancelJoinRoom) btnCancelJoinRoom.addEventListener('click', closeJoinRoomModal);
 if (btnConfirmJoinRoom) btnConfirmJoinRoom.addEventListener('click', submitJoinRoomModal);
@@ -16694,11 +17998,302 @@ if (joinRoomCodeInput) {
     });
 }
 
+const guestJoinForm = document.getElementById('guest-join-form');
+const guestRoomInput = document.getElementById('guest-room-input');
+const btnGuestScan = document.getElementById('btn-guest-scan');
+
+if (guestJoinForm) {
+    guestJoinForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const destination = getRoomDestination(guestRoomInput ? guestRoomInput.value : '');
+        if (!destination) {
+            showToast('Enter a valid Room Code (min 3 letters/numbers) or ?room= invite link.');
+            if (guestRoomInput) guestRoomInput.focus();
+            return;
+        }
+        window.location.href = destination;
+    });
+}
+
+if (btnGuestScan) {
+    btnGuestScan.addEventListener('click', () => {
+        const modal = document.getElementById('airgap-modal');
+        const scanBtn = document.getElementById('btn-airgap-scan');
+        if (!modal || !scanBtn || typeof Html5QrcodeScanner === 'undefined') {
+            showToast('QR scanner is not available. Enter the room code instead.');
+            return;
+        }
+        modal.classList.remove('hidden');
+        scanBtn.click();
+    });
+}
+
+// Host phone header: secondary header actions live in a labelled More menu.
+// Each marked header button is the single source for its menu label, group,
+// order and action; no separate menu action list exists.
+const hostMoreWrap = document.getElementById('host-more-wrap');
+const btnHostMore = document.getElementById('btn-host-more');
+const hostMoreMenu = document.getElementById('host-more-menu');
+const hostMoreUnread = document.getElementById('host-more-unread');
+const hostChatBadge = document.getElementById('chat-badge');
+const hostE2eeBadge = document.getElementById('e2ee-badge');
+
+function hasUnreadMeshChat() {
+    return !!(hostChatBadge && !hostChatBadge.classList.contains('hidden'));
+}
+
+function setHostMoreUnreadState(item, unread) {
+    if (!item) return;
+    let dot = item.querySelector('.host-more-item-dot');
+    if (unread && !dot) {
+        dot = document.createElement('span');
+        dot.className = 'host-more-item-dot';
+        dot.setAttribute('aria-hidden', 'true');
+        item.appendChild(dot);
+    } else if (!unread && dot) {
+        dot.remove();
+    }
+    const label = item.dataset.moreLabel || 'Mesh chat';
+    item.setAttribute('aria-label', unread ? `${label}, unread messages` : label);
+}
+
+function syncHostMoreUnread() {
+    const unread = hasUnreadMeshChat();
+    if (hostMoreUnread) hostMoreUnread.classList.toggle('hidden', !unread);
+    const scopeLabel = (typeof isHost !== 'undefined' && isHost) ? 'More host actions' : 'More room actions';
+    if (btnHostMore) btnHostMore.setAttribute('aria-label', unread ? `${scopeLabel}, unread mesh chat messages` : scopeLabel);
+
+    if (!hostMoreMenu) return;
+    hostMoreMenu.querySelectorAll('[data-more-unread-source]').forEach(item => {
+        setHostMoreUnreadState(item, unread);
+    });
+}
+
+function getHostE2eeBadgeLabel() {
+    const span = hostE2eeBadge ? hostE2eeBadge.querySelector('span') : null;
+    const txt = span ? span.textContent.trim() : '';
+    return txt || 'E2EE LOCKED';
+}
+
+function syncHostMoreE2ee() {
+    const state = document.getElementById('host-more-e2ee');
+    if (!state || !hostE2eeBadge) return;
+    state.classList.toggle('hidden', hostE2eeBadge.classList.contains('hidden'));
+    const labelSpan = state.querySelector('span');
+    if (labelSpan) labelSpan.textContent = getHostE2eeBadgeLabel();
+}
+
+function getHostMoreSources() {
+    return Array.from(document.querySelectorAll('.host-secondary[data-more-label]'))
+        .filter(source => !source.disabled && !source.classList.contains('hidden') && source.style.display !== 'none')
+        .sort((a, b) => (Number(a.dataset.moreOrder) || 0) - (Number(b.dataset.moreOrder) || 0));
+}
+
+function buildHostMoreMenu() {
+    if (!hostMoreMenu) return;
+    hostMoreMenu.textContent = '';
+
+    const head = document.createElement('div');
+    head.className = 'host-more-head';
+    const headTitle = document.createElement('span');
+    headTitle.className = 'host-more-title';
+    headTitle.textContent = (typeof isHost !== 'undefined' && isHost) ? 'HOST ACTIONS' : 'ROOM ACTIONS';
+    const headMeta = document.createElement('span');
+    headMeta.className = 'host-more-meta';
+    const headState = document.createElement('span');
+    headState.className = 'host-more-state';
+    const stateDot = document.createElement('span');
+    stateDot.id = 'host-more-state-dot';
+    stateDot.className = `host-more-dot ${statusDot && statusDot.classList.contains('online') ? 'online' : 'offline'}`;
+    const stateText = document.createElement('span');
+    stateText.id = 'host-more-status-text';
+    stateText.textContent = statusText ? statusText.textContent : ((typeof isHost !== 'undefined' && isHost) ? 'HOST' : 'GUEST');
+    headState.append(stateDot, stateText);
+    const e2eeState = document.createElement('span');
+    e2eeState.id = 'host-more-e2ee';
+    e2eeState.className = 'host-more-e2ee';
+    const e2eeSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    e2eeSvg.setAttribute('viewBox', '0 0 24 24');
+    e2eeSvg.setAttribute('fill', 'none');
+    e2eeSvg.setAttribute('stroke', 'currentColor');
+    e2eeSvg.setAttribute('stroke-width', '2');
+    e2eeSvg.setAttribute('aria-hidden', 'true');
+    e2eeSvg.innerHTML = '<rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path>';
+    const e2eeSpan = document.createElement('span');
+    e2eeSpan.textContent = getHostE2eeBadgeLabel();
+    e2eeState.append(e2eeSvg, e2eeSpan);
+    if (!hostE2eeBadge || hostE2eeBadge.classList.contains('hidden')) e2eeState.classList.add('hidden');
+    headMeta.append(headState, e2eeState);
+    head.append(headTitle, headMeta);
+    hostMoreMenu.appendChild(head);
+
+    const sources = getHostMoreSources();
+    let lastGroup = '';
+    sources.forEach(source => {
+        const group = source.dataset.moreGroup || 'ACTIONS';
+        const actionLabel = source.dataset.moreLabel || source.title || 'Host action';
+
+        if (group !== lastGroup) {
+            const groupLabel = document.createElement('div');
+            groupLabel.className = 'host-more-group';
+            groupLabel.textContent = group;
+            hostMoreMenu.appendChild(groupLabel);
+            lastGroup = group;
+        }
+
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.className = 'host-more-item';
+        item.setAttribute('role', 'menuitem');
+        item.dataset.moreLabel = actionLabel;
+
+        const sourceIcons = Array.from(source.querySelectorAll('svg'));
+        const sourceIcon = sourceIcons.find(icon => !icon.classList.contains('hidden') && getComputedStyle(icon).display !== 'none') || sourceIcons[0];
+        if (sourceIcon) {
+            const iconWrap = document.createElement('span');
+            iconWrap.className = 'host-more-icon';
+            const iconClone = sourceIcon.cloneNode(true);
+            iconClone.setAttribute('aria-hidden', 'true');
+            iconWrap.appendChild(iconClone);
+            item.appendChild(iconWrap);
+        }
+
+        const label = document.createElement('span');
+        label.className = 'host-more-label';
+        label.textContent = actionLabel;
+        item.appendChild(label);
+
+        if (source.dataset.moreUnreadSource) {
+            item.dataset.moreUnreadSource = source.dataset.moreUnreadSource;
+            const unreadBadge = document.getElementById(source.dataset.moreUnreadSource);
+            setHostMoreUnreadState(item, !!(unreadBadge && !unreadBadge.classList.contains('hidden')));
+        }
+
+        if (source.dataset.moreLockedIcon) {
+            const lockedIcon = source.querySelector(source.dataset.moreLockedIcon);
+            if (lockedIcon && !lockedIcon.classList.contains('hidden')) {
+                const lockState = document.createElement('span');
+                lockState.className = 'host-more-item-state';
+                lockState.textContent = 'LOCKED';
+                item.appendChild(lockState);
+                item.setAttribute('aria-label', `${actionLabel}, currently locked`);
+            }
+        }
+
+        item.addEventListener('click', () => {
+            closeHostMore(true);
+            source.click();
+        });
+        hostMoreMenu.appendChild(item);
+    });
+
+    if (!hostMoreMenu.querySelector('.host-more-item')) {
+        const empty = document.createElement('div');
+        empty.className = 'host-more-empty';
+        empty.textContent = 'Host actions are unavailable.';
+        hostMoreMenu.appendChild(empty);
+    }
+}
+
+function openHostMore() {
+    if (!hostMoreMenu || !btnHostMore) return;
+    buildHostMoreMenu();
+    hostMoreMenu.classList.remove('hidden');
+    btnHostMore.classList.add('active');
+    btnHostMore.setAttribute('aria-expanded', 'true');
+    requestAnimationFrame(() => {
+        const firstItem = hostMoreMenu.querySelector('.host-more-item');
+        if (firstItem) firstItem.focus({ preventScroll: true });
+    });
+}
+
+function closeHostMore(returnFocus = false) {
+    if (!hostMoreMenu || !btnHostMore) return;
+    const wasOpen = !hostMoreMenu.classList.contains('hidden');
+    hostMoreMenu.classList.add('hidden');
+    btnHostMore.classList.remove('active');
+    btnHostMore.setAttribute('aria-expanded', 'false');
+    if (returnFocus && wasOpen) btnHostMore.focus({ preventScroll: true });
+}
+
+if (hostMoreWrap && btnHostMore && hostMoreMenu) {
+    // Allow menu container to absorb pointer focus so tapping non-button headers/padding doesn't dismiss it
+    if (!hostMoreMenu.hasAttribute('tabindex')) hostMoreMenu.setAttribute('tabindex', '-1');
+
+    btnHostMore.addEventListener('click', (event) => {
+        event.stopPropagation();
+        if (hostMoreMenu.classList.contains('hidden')) {
+            openHostMore();
+        } else {
+            closeHostMore(true);
+        }
+    });
+
+    hostMoreMenu.addEventListener('click', (event) => event.stopPropagation());
+
+    hostMoreMenu.addEventListener('keydown', (event) => {
+        if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+        const items = Array.from(hostMoreMenu.querySelectorAll('.host-more-item'));
+        if (!items.length) return;
+        event.preventDefault();
+        const current = items.indexOf(document.activeElement);
+        const last = items.length - 1;
+        let next = 0;
+        if (event.key === 'ArrowDown') next = current < 0 || current === last ? 0 : current + 1;
+        else if (event.key === 'ArrowUp') next = current <= 0 ? last : current - 1;
+        else if (event.key === 'End') next = last;
+        items[next].focus({ preventScroll: true });
+    });
+
+    hostMoreWrap.addEventListener('focusout', () => {
+        window.setTimeout(() => {
+            if (!hostMoreMenu.classList.contains('hidden') && !hostMoreWrap.contains(document.activeElement)) {
+                closeHostMore();
+            }
+        }, 0);
+    });
+
+    document.addEventListener('click', (event) => {
+        if (!hostMoreWrap.contains(event.target)) closeHostMore();
+    });
+
+    document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && !hostMoreMenu.classList.contains('hidden')) {
+            event.preventDefault();
+            event.stopPropagation();
+            closeHostMore(true);
+        }
+    });
+
+    window.addEventListener('resize', () => {
+        if (window.innerWidth > 768) closeHostMore();
+    });
+}
+
+if (hostChatBadge) {
+    new MutationObserver(syncHostMoreUnread).observe(hostChatBadge, {
+        attributes: true,
+        attributeFilter: ['class']
+    });
+}
+syncHostMoreUnread();
+
+if (hostE2eeBadge) {
+    new MutationObserver(syncHostMoreE2ee).observe(hostE2eeBadge, {
+        attributes: true,
+        attributeFilter: ['class'],
+        childList: true,
+        characterData: true,
+        subtree: true
+    });
+}
+syncHostMoreE2ee();
+
 const btnApplyVanityRoom = document.getElementById('btn-apply-vanity-room');
 const vanityRoomInput = document.getElementById('vanity-room-input');
 if (btnApplyVanityRoom && vanityRoomInput) {
     const applyVanity = () => {
-        if (!isHost) return;
+        if (!isHost || isServerBurned) return;
         const cleaned = sanitizeVanitySlug(vanityRoomInput.value);
         if (vanityRoomInput.value.trim() && cleaned.length < 3) {
             showToast('Custom room code must be at least 3 letters/numbers.');
@@ -16721,7 +18316,9 @@ if (btnApplyVanityRoom && vanityRoomInput) {
             try { peer.destroy(); } catch (e) {}
             peer = null;
         }
-        setTimeout(() => setupHostPeer(), 300);
+        setTimeout(() => {
+            if (!isServerBurned && isHost) setupHostPeer();
+        }, 300);
     };
     btnApplyVanityRoom.addEventListener('click', applyVanity);
     vanityRoomInput.addEventListener('keydown', (e) => {
@@ -16748,6 +18345,12 @@ function base64ToUint8(b64) {
     return bytes;
 }
 
+function vfsHasProtectedSecrets(node) {
+    if (!node) return false;
+    if (node.password || node.baitPassword || node.isVault || node.isNuclear || node.isHoneyPot || node.isEncrypted || node.isHidden) return true;
+    return Array.isArray(node.children) && node.children.some(child => vfsHasProtectedSecrets(child));
+}
+
 function sanitizeNodeId(rawId, fallbackPrefix = 'node_') {
     if (typeof rawId === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(rawId)) {
         return rawId;
@@ -16762,7 +18365,7 @@ async function serializeVfsNodeForSnapshot(node, stats = { nativeSkipped: 0 }) {
         type: node.type,
         size: node.size || 0,
         mime: node.mime || 'application/octet-stream',
-        thumbnail: node.thumbnail || null,
+        thumbnail: sanitizeThumbnailUrl(node.thumbnail),
         isLocked: !!node.isLocked,
         password: node.password || null,
         isVault: !!node.isVault,
@@ -16844,11 +18447,19 @@ function restoreVfsNodeFromSnapshot(raw, parentNode = null, now = Date.now(), fo
 async function exportWorkspaceSnapshot() {
     if (!isHost || !vfs || !vfs.root) return;
     const pass = await cyberPrompt(
-        'Enter an optional encryption password for this .lcroom workspace snapshot (leave empty for an unencrypted backup):',
+        'Enter an encryption password for this .lcroom workspace snapshot. It is required if the workspace contains any protected vault, encrypted file, or honey-pot:',
         '',
         'EXPORT .LCROOM SNAPSHOT'
     );
     if (pass === null) return;
+    if (!pass && vfsHasProtectedSecrets(vfs.root)) {
+        await cyberAlert(
+            'This workspace contains protected secrets. Set an encryption password so vault passwords are never written into a plaintext backup.',
+            'ENCRYPTION REQUIRED',
+            true
+        );
+        return;
+    }
 
     try {
         showToast('Packaging workspace snapshot...');
@@ -16956,9 +18567,17 @@ async function importWorkspaceSnapshot(file) {
         selectedNodes.clear();
         updateBatchBar();
 
-        // Reset stale vault unlocks across Host & Peers so restored Vaults lock properly
+        // Reset stale vault unlocks & swarm caches across Host & Peers so restored Vaults lock properly
         if (typeof unlockedVaults !== 'undefined') unlockedVaults = {};
         if (typeof activeNuclearVotes !== 'undefined') activeNuclearVotes = {};
+        if (typeof nuclearUnlocked !== 'undefined' && nuclearUnlocked) nuclearUnlocked.clear();
+        if (typeof nuclearVoteTimers !== 'undefined') {
+            Object.keys(nuclearVoteTimers).forEach(k => { clearTimeout(nuclearVoteTimers[k]); delete nuclearVoteTimers[k]; });
+        }
+        if (typeof nativeDecryptedCache !== 'undefined' && nativeDecryptedCache) nativeDecryptedCache.clear();
+        if (typeof seededSwarmFiles !== 'undefined' && seededSwarmFiles) seededSwarmFiles.clear();
+        if (typeof swarmBitfields !== 'undefined' && swarmBitfields) swarmBitfields.clear();
+        if (typeof localFileBitfields !== 'undefined' && localFileBitfields) localFileBitfields.clear();
         if (Array.isArray(connections)) {
             connections.forEach(c => {
                 if (c.unlockedFolders && typeof c.unlockedFolders.clear === 'function') c.unlockedFolders.clear();
@@ -17004,6 +18623,10 @@ async function importWorkspaceSnapshot(file) {
             if (typeof broadcastCyberboardUpdate === 'function') broadcastCyberboardUpdate();
         }
 
+        await saveVFSToDB(true);
+        renderHostExplorer();
+        broadcastTree();
+
         if (snapshot.vanitySlug && typeof sanitizeVanitySlug === 'function') {
             const nextVanity = sanitizeVanitySlug(snapshot.vanitySlug);
             if (nextVanity.length >= 3 && nextVanity.toLowerCase() !== (customVanitySlug || '').toLowerCase()) {
@@ -17015,13 +18638,12 @@ async function importWorkspaceSnapshot(file) {
                     try { peer.destroy(); } catch (e) {}
                     peer = null;
                 }
-                setTimeout(() => setupHostPeer(), 300);
+                setTimeout(() => {
+                    if (!isServerBurned && isHost) setupHostPeer();
+                }, 300);
             }
         }
 
-        await saveVFSToDB(true);
-        renderHostExplorer();
-        broadcastTree();
         showToast('✅ .lcroom workspace snapshot restored!');
         logRoomActivity(`Restored .lcroom workspace (${(restoredRoot.children || []).length} root items)`, 'success');
     } catch (err) {
@@ -17370,6 +18992,8 @@ function pushModal(el) {
     if (!activeIsUsable) previous = lastFocusedOutsideModal;
 
     modalFocusStack.push({ el, previous });
+    // Clear any stale aria-hidden on el BEFORE querying focusables inside it
+    syncModalStackA11y();
 
     const focusables = getFocusableWithin(el);
     const preferred = focusables.find(item => /^(INPUT|TEXTAREA|SELECT)$/.test(item.tagName))
@@ -17383,13 +19007,15 @@ function pushModal(el) {
     const top = getTopModalEntry();
     if (!top || top.el !== el) return;
     try { preferred.focus({ preventScroll: false }); } catch (err) { el.focus(); }
-    syncModalStackA11y();
 }
 
 function popModal(el) {
     const idx = modalFocusStack.findIndex(entry => entry.el === el);
     if (idx === -1) return;
     const [entry] = modalFocusStack.splice(idx, 1);
+    // Never leave a popped modal with stale aria-hidden="true" from when it was under another modal
+    el.removeAttribute('aria-hidden');
+    el.removeAttribute('aria-modal');
     syncModalStackA11y();
     const active = document.activeElement;
     const shouldRestore = !active || active === document.body || el.contains(active);
@@ -17430,13 +19056,28 @@ function initModalA11y() {
 
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
+            if (document.activeElement && document.activeElement.id === 'wb-floating-text-input') return;
+            if (hostMoreMenu && !hostMoreMenu.classList.contains('hidden')) {
+                e.preventDefault();
+                e.stopPropagation();
+                closeHostMore(true);
+                return;
+            }
             const top = getTopModalEntry();
             if (!top) return;
             if (top.el.id === 'cyber-dialog-modal') return; // own Escape handling
             if (contextMenu && !contextMenu.classList.contains('hidden')) return;
+            const openPopover = top.el.querySelector('#wb-permissions-popover:not(.hidden), #sp-permissions-popover:not(.hidden), #cb-permissions-popover:not(.hidden)');
+            if (openPopover) {
+                openPopover.classList.add('hidden');
+                e.preventDefault();
+                e.stopPropagation();
+                return;
+            }
             const closer = findModalCloser(top.el);
             if (closer) {
                 e.preventDefault();
+                e.stopPropagation();
                 closer.click();
             }
             return;
