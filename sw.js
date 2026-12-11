@@ -1,4 +1,4 @@
-const CACHE_NAME = 'localcast-v206';
+const CACHE_NAME = 'localcast-v210';
 const ASSETS = [
     './',
     './index.html',

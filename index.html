@@ -102,7 +102,7 @@
                 <div class="logo glitch-title" data-text="LOCALCAST">
                     <span class="logo-brand">Local</span><span class="logo-accent">Cast</span>
                 </div>
-                <span class="badge-version">P2P v3.6</span>
+                <span class="badge-version">P2P v3.9</span>
             </div>
             <div class="header-actions">
                 <button id="btn-theme-toggle" class="btn-icon header-btn host-secondary" title="Themes & Aesthetics" data-more-group="APP" data-more-order="210" data-more-label="Appearance">
@@ -2453,12 +2453,12 @@ Scanning active WebRTC peer connection...
     </div>
 
     <!-- SCRIPTS -->
-    <script src="app.js?v=140"></script>
+    <script src="app.js?v=144"></script>
     <script src="plugins.js?v=15"></script>
     <script>
         if ('serviceWorker' in navigator) {
             const registerSW = () => {
-                navigator.serviceWorker.register('./sw.js?v=206').then(reg => {
+                navigator.serviceWorker.register('./sw.js?v=210').then(reg => {
                     reg.update();
                 }).catch(err => {
                     console.log('SW Registration failed: ', err);

@@ -1,6 +1,6 @@
-# 🌐 LOCAL-CAST v3.6 // Zero-Storage Decentralized WebOS & Swarm Network
+# 🌐 LOCAL-CAST v3.9 // Zero-Storage Decentralized WebOS & Swarm Network
 
-[![Version](https://img.shields.io/badge/Version-v3.6-39ff14.svg)](https://local-cast.org)
+[![Version](https://img.shields.io/badge/Version-v3.9-39ff14.svg)](https://local-cast.org)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 [![WebRTC](https://img.shields.io/badge/WebRTC-Peer--to--Peer-00f0ff.svg)](https://webrtc.org/)
 [![Cryptography](https://img.shields.io/badge/Crypto-AES--GCM--256%20%7C%20ECDH%20P--256-39ff14.svg)](https://developer.mozilla.org/en-US/docs/Web/API/Web_Crypto_API)
@@ -117,7 +117,7 @@ Built entirely with standard web primitives (WebRTC DataChannels, WebRTC MediaSt
 
 | Component | Implementation Details |
 | :--- | :--- |
-| **Release Version** | v3.6 (Vanity Room Codes, Timed/Counted Burn Protocol, `.lcroom` Snapshots, Inline PDF & Activity Feed) |
+| **Release Version** | v3.9 (Vanity Room Codes, Timed/Counted Burn Protocol, `.lcroom` Snapshots, Inline PDF & Activity Feed) |
 | **Transport Layer** | WebRTC DataChannels (SCTP over DTLS/UDP) & MediaStreams (SRTP) |
 | **Network Topology** | P2P Swarm Mesh with deterministic initiator connection pairing & Host bitfield relay |
 | **Chunk Size** | 60 KB (`61440` bytes) application chunks with 2 MB pipelined buffer |
