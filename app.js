@@ -830,14 +830,21 @@ async function rekeyVaultChildren(folderNode, oldPass, newPass) {
                     if (newPass) {
                         const encData = await encryptFile(plainBuf, newPass);
                         child.fileObj = new Blob([encData.encrypted], { type: 'application/octet-stream' });
+                        child.size = child.fileObj.size;
                         child.isEncrypted = true;
                         child.salt = encData.salt;
                         child.iv = encData.iv;
+                        child.sha256 = null;
                     } else {
                         child.fileObj = new Blob([plainBuf], { type: child.mime || 'application/octet-stream' });
+                        child.size = child.fileObj.size;
                         child.isEncrypted = false;
                         delete child.salt;
                         delete child.iv;
+                        child.sha256 = null;
+                    }
+                    if (typeof purgeSwarmCacheForFileIds === 'function') {
+                        purgeSwarmCacheForFileIds([child.id]);
                     }
                 }
             } catch (e) {
@@ -1088,13 +1095,60 @@ if (btnMinimizeTransfers) {
 }
 
 const activeTransfers = {};
+function cancelTransfer(id) {
+    const t = activeTransfers[id];
+    if (typeof activeSwarmDownloads !== 'undefined' && activeSwarmDownloads && activeSwarmDownloads.has(id)) {
+        const dl = activeSwarmDownloads.get(id);
+        try { dl.abort({ userCanceled: true, clearCache: true }); } catch (e) {}
+        activeSwarmDownloads.delete(id);
+    }
+    if (typeof incomingTransfers !== 'undefined' && incomingTransfers[id]) {
+        const inc = incomingTransfers[id];
+        if (typeof clearCachedTransfer === 'function') {
+            clearCachedTransfer(id, inc.total || 0);
+        }
+        delete incomingTransfers[id];
+    }
+    if (window.LocalCastTransfers) {
+        window.LocalCastTransfers.updateTransferState(id, 'canceled', 'Stopped by user');
+        if (t) {
+            window.LocalCastTransfers.recordTransferHistory({
+                id,
+                name: t.name || 'file',
+                size: t.totalSize || 0,
+                direction: t.type || 'download',
+                state: 'canceled',
+                reason: 'Canceled by user'
+            });
+        }
+    }
+    if (t) {
+        setTimeout(() => {
+            if (t.el && t.el.parentNode) t.el.parentNode.removeChild(t.el);
+            delete activeTransfers[id];
+            if (Object.keys(activeTransfers).length === 0 && transferDashboard) {
+                transferDashboard.classList.add('hidden');
+            }
+            if (window.LocalCastTransfers) window.LocalCastTransfers.updateHeroActiveTransfers();
+        }, 2500);
+    }
+}
+
 function createTransferItem(id, name, type, extra = {}) { // type: 'upload' or 'download'
     if (transferDashboard) {
         transferDashboard.classList.remove('hidden');
     }
+    // Remove any existing transfer card for the same ID before creating a fresh one
+    if (activeTransfers[id] && activeTransfers[id].el && activeTransfers[id].el.parentNode) {
+        activeTransfers[id].el.parentNode.removeChild(activeTransfers[id].el);
+    }
     const el = document.createElement('div');
     const isSwarm = extra.isSwarm || (typeof swarmConnections !== 'undefined' && swarmConnections.length > 0) || type === 'download';
     el.className = 'transfer-item ' + type + (isSwarm ? ' swarm' : '');
+    const initialState = extra.initialState || (type === 'upload' ? 'sending' : 'connecting');
+    el.dataset.transferId = String(id);
+    el.dataset.state = initialState;
+
     const safeId = String(id).replace(/[^a-zA-Z0-9_-]/g, '');
     const safeName = escapeHtml(name);
     const totalChunks = extra.totalChunks || 24;
@@ -1105,7 +1159,7 @@ function createTransferItem(id, name, type, extra = {}) { // type: 'upload' or '
             matrixCellsHtml += `<div class="swarm-chunk-cell" id="cell-${safeId}-${i}"></div>`;
         }
     }
-    
+
     el.innerHTML = `
         <div class="transfer-header">
             <div class="transfer-title-group">
@@ -1116,11 +1170,27 @@ function createTransferItem(id, name, type, extra = {}) { // type: 'upload' or '
                     <span>SWARM</span>
                 </span>` : ''}
             </div>
-            <span class="transfer-speed" id="speed-${safeId}">0 MB/s</span>
+            <div class="transfer-header-right">
+                <span class="transfer-speed" id="speed-${safeId}">0.00 MB/s</span>
+                <button type="button" class="tx-cancel-btn" id="cancel-${safeId}" title="Cancel transfer" aria-label="Cancel transfer">✕</button>
+            </div>
+        </div>
+        <div class="transfer-stage-row">
+            <span class="tx-state-badge" id="state-${safeId}">Connecting</span>
+            <div class="tx-stepper" id="stepper-${safeId}" aria-label="Transfer progress stages">
+                <span class="tx-step active">Connect</span>
+                <span class="tx-step-sep">→</span>
+                <span class="tx-step">Transfer</span>
+                <span class="tx-step-sep">→</span>
+                <span class="tx-step">Verify</span>
+                <span class="tx-step-sep">→</span>
+                <span class="tx-step">Complete</span>
+            </div>
         </div>
         <div class="transfer-progress-bg">
             <div class="transfer-progress-fill" id="prog-${safeId}"></div>
         </div>
+        <canvas class="transfer-speed-graph" id="graph-${safeId}" width="290" height="24" aria-hidden="true"></canvas>
         ${isSwarm ? `
         <div class="swarm-matrix-track" id="matrix-${safeId}" title="Swarm Chunk Bitfield Matrix">
             ${matrixCellsHtml}
@@ -1131,24 +1201,46 @@ function createTransferItem(id, name, type, extra = {}) { // type: 'upload' or '
             </span>
             <span class="swarm-stat-eta" id="eta-${safeId}">Calculating ETA...</span>
         </div>` : ''}
+        <div class="tx-action-row">
+            <button type="button" class="tx-action-btn tx-retry-btn hidden" id="retry-pass-${safeId}">🔑 Retry Password</button>
+            <button type="button" class="tx-action-btn tx-save-btn hidden" id="save-file-${safeId}">💾 Save File</button>
+        </div>
     `;
     if (transferList) {
         transferList.prepend(el); // newest on top
     }
+    const cancelBtn = el.querySelector('#cancel-' + safeId);
+    if (cancelBtn) {
+        cancelBtn.addEventListener('click', () => cancelTransfer(id));
+    }
     activeTransfers[id] = {
         el,
+        id,
+        name,
+        type,
+        state: initialState,
         bytes: 0,
         lastBytes: 0,
         lastTime: Date.now(),
+        speedSamples: [0],
         speedEl: el.querySelector('#speed-' + safeId),
         progEl: el.querySelector('#prog-' + safeId),
+        graphEl: el.querySelector('#graph-' + safeId),
+        stateBadgeEl: el.querySelector('#state-' + safeId),
+        stepperEl: el.querySelector('#stepper-' + safeId),
+        retryBtn: el.querySelector('#retry-pass-' + safeId),
+        saveBtn: el.querySelector('#save-file-' + safeId),
+        cancelBtn,
         sourcesEl: el.querySelector('#sources-' + safeId),
         etaEl: el.querySelector('#eta-' + safeId),
         matrixTrack: el.querySelector('#matrix-' + safeId),
         totalChunks: totalChunks,
         numCells: numCells,
-        totalSize: extra.totalSize || 1
+        totalSize: (typeof extra.totalSize === 'number' && extra.totalSize >= 0) ? extra.totalSize : 0
     };
+    if (window.LocalCastTransfers) {
+        window.LocalCastTransfers.updateTransferState(id, initialState);
+    }
 }
 function updateInlineFileProgress(id, percent, text = null) {
     const track = document.getElementById(`item-prog-track-${id}`);
@@ -1199,40 +1291,52 @@ function failInlineFileProgress(id, reason = 'INTERRUPTED') {
 function updateTransferProgress(id, newBytesSent, totalSize, chunkIndex = null) {
     const t = activeTransfers[id];
     if (!t) return;
-    t.bytes += newBytesSent;
-    t.totalSize = totalSize;
-    
+    t.bytes += Math.max(0, Number(newBytesSent) || 0);
+    t.totalSize = Math.max(0, Number(totalSize) || 0);
+    if (t.state === 'connecting') {
+        if (window.LocalCastTransfers) {
+            window.LocalCastTransfers.updateTransferState(id, t.type === 'upload' ? 'sending' : 'receiving');
+        }
+    }
+
     const now = Date.now();
     const dt = now - t.lastTime;
-    if (dt >= 400) { // Update speed & telemetry every 400ms
-        const dBytes = t.bytes - t.lastBytes;
+    if (dt >= 350) {
+        const dBytes = Math.max(0, t.bytes - t.lastBytes);
         const speedBps = dBytes / (dt / 1000);
         const speedMBps = speedBps / (1024 * 1024);
-        if (t.speedEl) t.speedEl.textContent = speedMBps.toFixed(2) + ' MB/s';
-        
-        if (t.etaEl && speedBps > 0) {
-            const remainingBytes = Math.max(0, totalSize - t.bytes);
+        if (t.speedEl) {
+            t.speedEl.textContent = speedMBps >= 0.01 ? (speedMBps.toFixed(2) + ' MB/s') : ((speedBps / 1024).toFixed(1) + ' KB/s');
+        }
+        t.speedSamples.push(speedMBps);
+        if (t.speedSamples.length > 36) t.speedSamples.shift();
+        if (t.graphEl && window.LocalCastTransfers) {
+            window.LocalCastTransfers.drawSpeedSparkline(t.graphEl, t.speedSamples, '#00D9FF');
+        }
+
+        if (t.etaEl && speedBps > 0 && t.totalSize > 0) {
+            const remainingBytes = Math.max(0, t.totalSize - t.bytes);
             const etaSec = Math.ceil(remainingBytes / speedBps);
             t.etaEl.textContent = etaSec > 60 ? `ETA: ${Math.floor(etaSec / 60)}m ${etaSec % 60}s` : `ETA: ${etaSec}s`;
         }
-        
+
         if (t.sourcesEl && typeof swarmConnections !== 'undefined') {
             const activeCount = swarmConnections.filter(c => c && c.open).length;
-            t.sourcesEl.textContent = activeCount > 0 
-                ? `⚡ ${activeCount + 1} Sources (Host + ${activeCount} Peers)` 
+            t.sourcesEl.textContent = activeCount > 0
+                ? `⚡ ${activeCount + 1} Sources (Host + ${activeCount} Peers)`
                 : `⚡ 1 Source (Host)`;
         }
 
         t.lastBytes = t.bytes;
         t.lastTime = now;
     }
-    const percent = Math.min(100, (t.bytes / totalSize) * 100);
+    const percent = t.totalSize === 0 ? 100 : Math.min(100, (t.bytes / t.totalSize) * 100);
     if (t.progEl) t.progEl.style.width = percent + '%';
     updateInlineFileProgress(id, percent);
 
     // Illuminate chunk in visual bitfield matrix
     if (t.matrixTrack && chunkIndex !== null && t.totalChunks) {
-        const cellIdx = Math.floor((chunkIndex / t.totalChunks) * t.numCells);
+        const cellIdx = Math.min(t.numCells - 1, Math.floor((chunkIndex / Math.max(1, t.totalChunks)) * t.numCells));
         const safeId = String(id).replace(/[^a-zA-Z0-9_-]/g, '');
         const cell = t.matrixTrack.querySelector(`#cell-${safeId}-${cellIdx}`);
         if (cell) {
@@ -1241,36 +1345,74 @@ function updateTransferProgress(id, newBytesSent, totalSize, chunkIndex = null) 
         }
     }
 }
-function finishTransfer(id) {
+function finishTransfer(id, meta = {}) {
     completeInlineFileProgress(id);
     const t = activeTransfers[id];
     if (t) {
-        t.progEl.style.width = '100%';
-        t.speedEl.textContent = 'DONE';
+        if (window.LocalCastTransfers) {
+            window.LocalCastTransfers.updateTransferState(id, 'complete', meta.verified ? 'SHA-256 verified' : '');
+            if (!meta.skipHistory && !String(id).startsWith('local_')) {
+                window.LocalCastTransfers.recordTransferHistory({
+                    id,
+                    name: t.name || 'file',
+                    size: meta.size ?? t.totalSize ?? t.bytes,
+                    direction: t.type || 'download',
+                    state: 'complete',
+                    verified: !!meta.verified,
+                    sha256: meta.sha256 || null,
+                    encrypted: !!meta.encrypted
+                });
+            }
+        }
+        if (t.progEl) t.progEl.style.width = '100%';
+        if (t.speedEl) {
+            t.speedEl.textContent = meta.verified ? '✓ VERIFIED' : 'DONE';
+            t.speedEl.style.color = 'var(--lc-success, #35E69B)';
+        }
+        if (t.etaEl) t.etaEl.textContent = meta.verified ? 'Integrity verified' : 'Complete';
         setTimeout(() => {
-            if (t.el.parentNode) t.el.parentNode.removeChild(t.el);
+            if (t.el && t.el.parentNode) t.el.parentNode.removeChild(t.el);
             delete activeTransfers[id];
             if (Object.keys(activeTransfers).length === 0 && transferDashboard) {
                 transferDashboard.classList.add('hidden');
             }
-        }, 3000);
+            if (window.LocalCastTransfers) window.LocalCastTransfers.updateHeroActiveTransfers();
+        }, 3500);
     }
 }
 function failTransfer(id, reason = 'FAILED') {
     failInlineFileProgress(id, reason);
     const t = activeTransfers[id];
     if (t) {
-        t.progEl.style.width = '100%';
-        t.progEl.style.background = 'var(--neon-red, #ff0055)';
-        t.speedEl.textContent = reason;
-        t.speedEl.style.color = 'var(--neon-red, #ff0055)';
+        if (window.LocalCastTransfers) {
+            window.LocalCastTransfers.updateTransferState(id, 'failed', reason);
+            if (!String(id).startsWith('local_')) {
+                window.LocalCastTransfers.recordTransferHistory({
+                    id,
+                    name: t.name || 'file',
+                    size: t.totalSize || t.bytes || 0,
+                    direction: t.type || 'download',
+                    state: 'failed',
+                    reason
+                });
+            }
+        }
+        if (t.progEl) {
+            t.progEl.style.width = '100%';
+            t.progEl.style.background = 'var(--lc-error, #FF6178)';
+        }
+        if (t.speedEl) {
+            t.speedEl.textContent = reason;
+            t.speedEl.style.color = 'var(--lc-error, #FF6178)';
+        }
         setTimeout(() => {
-            if (t.el.parentNode) t.el.parentNode.removeChild(t.el);
+            if (t.el && t.el.parentNode) t.el.parentNode.removeChild(t.el);
             delete activeTransfers[id];
             if (Object.keys(activeTransfers).length === 0 && transferDashboard) {
                 transferDashboard.classList.add('hidden');
             }
-        }, 4000);
+            if (window.LocalCastTransfers) window.LocalCastTransfers.updateHeroActiveTransfers();
+        }, 4500);
     }
 }
 
@@ -1324,8 +1466,26 @@ function playBurnAlarm() {
     } catch (e) {}
 }
 
-function renderBurnedScreen() {
-    if (document.getElementById('burned-screen-wrapper')) return;
+function renderBurnedScreen(purgeResult = null) {
+    const blocked = (purgeResult && Array.isArray(purgeResult.blockedDbs)) ? purgeResult.blockedDbs : [];
+    const errors = (purgeResult && Array.isArray(purgeResult.errorDbs)) ? purgeResult.errorDbs : [];
+    const hasBlocked = blocked.length > 0 || errors.length > 0;
+    const dataStatusLabel = hasBlocked ? 'PARTIAL (STORAGE LOCKED)' : 'PURGED';
+    const warningHtml = hasBlocked
+        ? `<div id="burn-storage-warning" role="alert" style="margin: 1rem 0; padding: 0.85rem 1rem; border-radius: 8px; background: rgba(255, 180, 84, 0.14); border: 1px solid #FFB454; color: #FFD9A0; font-family: var(--font-mono); font-size: 0.8rem; text-align: left; line-height: 1.45;">
+                <strong>⚠ STORAGE DELETION BLOCKED:</strong> Could not delete ${escapeHtml(blocked.concat(errors.map(e => e.name)).join(', '))} because another browser tab or window is holding the database open. Close all other Local-Cast tabs and clear site data manually to complete the wipe.
+           </div>`
+        : '';
+
+    const existing = document.getElementById('burned-screen-wrapper');
+    if (existing) {
+        const warnSlot = document.getElementById('burned-warning-slot');
+        const dataStat = document.getElementById('burned-data-stat');
+        if (warnSlot) warnSlot.innerHTML = warningHtml;
+        if (dataStat) dataStat.textContent = dataStatusLabel;
+        return;
+    }
+
     document.body.style.overflow = 'hidden';
     document.body.innerHTML = `
     <div id="burned-screen-wrapper" class="burned-screen-wrapper">
@@ -1343,12 +1503,13 @@ function renderBurnedScreen() {
                 SERVER BURNED
             </h1>
             <p class="burned-desc">
-                The Host has executed an Emergency Burn Notice. All active peer-to-peer channels have been severed, and all shared files, encryption keys, and session data have been permanently wiped from memory.
+                The Host has executed an Emergency Burn Notice. All active peer-to-peer channels have been severed, and all shared files, encryption keys, and session data have been wiped from memory.
             </p>
+            <div id="burned-warning-slot">${warningHtml}</div>
             <div class="burned-stats-bar">
                 <div>STATUS: <span style="color: #ff0055; font-weight: bold;">DESTROYED</span></div>
                 <div>•</div>
-                <div>DATA: <span style="color: #ff0055; font-weight: bold;">PURGED</span></div>
+                <div>DATA: <span id="burned-data-stat" style="color: ${hasBlocked ? '#FFB454' : '#ff0055'}; font-weight: bold;">${dataStatusLabel}</span></div>
                 <div>•</div>
                 <div>CHANNELS: <span style="color: #ff0055; font-weight: bold;">CLOSED</span></div>
             </div>
@@ -1400,7 +1561,7 @@ function startBurnCountdown(seconds) {
     }, 10);
 }
 
-function triggerBurnSequence() {
+async function triggerBurnSequence() {
     isServerBurned = true;
     isBurnSequenceActive = false;
     if (burnTimerInterval) {
@@ -1473,19 +1634,6 @@ function triggerBurnSequence() {
     } catch (e) {}
 
     try {
-        if (typeof localforage !== 'undefined') localforage.clear();
-    } catch (e) {}
-
-    try {
-        if (typeof sessionStorage !== 'undefined') sessionStorage.clear();
-        if (typeof localStorage !== 'undefined') {
-            ['localcast_vault_biometric', 'localcast_native_pad', 'localcast_cyberboard', 'localcast_vanity_slug'].forEach(k => {
-                try { localStorage.removeItem(k); } catch (err) {}
-            });
-        }
-    } catch (e) {}
-
-    try {
         if (Array.isArray(connections)) {
             connections.forEach(conn => { try { conn.close(); } catch(err) {} });
             connections = [];
@@ -1516,7 +1664,20 @@ function triggerBurnSequence() {
         refreshE2eeBadge();
     } catch (e) {}
 
-    renderBurnedScreen();
+    let purgeResult = null;
+    try {
+        if (window.LocalCastStorage && typeof window.LocalCastStorage.purgeAllLocalStorageAndDatabases === 'function') {
+            purgeResult = await window.LocalCastStorage.purgeAllLocalStorageAndDatabases();
+        } else {
+            if (typeof sessionStorage !== 'undefined') sessionStorage.clear();
+            if (typeof localStorage !== 'undefined') localStorage.clear();
+            if (typeof localforage !== 'undefined') await localforage.clear();
+        }
+    } catch (e) {
+        console.warn('Burn storage purge warning:', e);
+    }
+
+    renderBurnedScreen(purgeResult);
 }
 
 
@@ -1549,6 +1710,7 @@ async function doSaveVFSToDB() {
             isEncrypted: node.isEncrypted,
             salt: node.salt,
             iv: node.iv,
+            sha256: node.sha256 || null,
             isBurn: !!(node.isBurn || node.burnMaxDownloads || node.burnExpiresAt),
             burnMaxDownloads: node.burnMaxDownloads || null,
             burnDownloadsCount: node.burnDownloadsCount || 0,
@@ -1848,6 +2010,7 @@ class VirtualFileSystem {
                 isEncrypted: !!(node.isEncrypted && !node.isNative),
                 salt: node.salt,
                 iv: node.iv,
+                sha256: node.sha256 || null,
                 isBurn: !!(node.isBurn || node.burnMaxDownloads || node.burnExpiresAt),
                 burnMaxDownloads: node.burnMaxDownloads || null,
                 burnDownloadsCount: node.burnDownloadsCount || 0,
@@ -1955,29 +2118,45 @@ function generatePeerId(prefix = 'lc_') {
 let setupHostPeer = () => {};
 let setupClientPeer = () => {};
 
-function renderHostQR(url, attempts = 0) {
+let lastHostQrUrl = null;
+async function renderHostQR(url, attempts = 0) {
     if (!qrcodeEl) return;
+    lastHostQrUrl = url;
+    if (typeof QRCode === 'undefined' && window.LocalCastLazyLoader) {
+        try {
+            await window.LocalCastLazyLoader.load('qrcode', { silent: true });
+        } catch (err) {
+            if (qrPlaceholder) {
+                qrPlaceholder.classList.remove('hidden');
+                qrPlaceholder.innerHTML = '<span>QR UNAVAILABLE OFFLINE — USE LINK BELOW</span>';
+            }
+            return;
+        }
+    }
     if (typeof QRCode !== 'undefined') {
         try {
             qrcodeEl.innerHTML = '';
-            new QRCode(qrcodeEl, { 
-                text: url, 
-                width: 130, 
-                height: 130, 
-                colorDark : "#00f0ff", 
-                colorLight : "#0a0b10", 
-                correctLevel : QRCode.CorrectLevel.L 
+            new QRCode(qrcodeEl, {
+                text: url,
+                width: 130,
+                height: 130,
+                colorDark: "#00D9FF",
+                colorLight: "#080D16",
+                correctLevel: QRCode.CorrectLevel.L
             });
             if (qrPlaceholder) qrPlaceholder.classList.add('hidden');
-        } catch(err) {
+        } catch (err) {
             console.error("QR Render Error:", err);
         }
-    } else if (attempts < 20) {
-        setTimeout(() => renderHostQR(url, attempts + 1), 200);
+    } else if (attempts < 10) {
+        setTimeout(() => renderHostQR(url, attempts + 1), 250);
     }
 }
 
 function getPeerConfig() {
+    if (window.LocalCastNetwork && typeof window.LocalCastNetwork.buildPeerConfig === 'function') {
+        return window.LocalCastNetwork.buildPeerConfig();
+    }
     return {
         debug: 1,
         host: '0.peerjs.com',
@@ -2170,28 +2349,9 @@ function openPdfInMediaModal(url, name) {
     }
 }
 
-function syncActiveViewAds() {
-    try {
-        const isClientVisible = clientView && !clientView.classList.contains('hidden');
-        const hostAdSlot = document.querySelector('#host-sidebar-ad .affizy-ad');
-        const clientAdSlot = document.querySelector('#client-sidebar-ad .affizy-ad');
-        if (isClientVisible && clientAdSlot && hostAdSlot) {
-            if (clientAdSlot.children.length === 0 && hostAdSlot.children.length > 0) {
-                while (hostAdSlot.firstChild) {
-                    clientAdSlot.appendChild(hostAdSlot.firstChild);
-                }
-            }
-        } else if (!isClientVisible && hostAdSlot && clientAdSlot) {
-            if (hostAdSlot.children.length === 0 && clientAdSlot.children.length > 0) {
-                while (clientAdSlot.firstChild) {
-                    hostAdSlot.appendChild(clientAdSlot.firstChild);
-                }
-            }
-        }
-        requestAnimationFrame(() => {
-            window.dispatchEvent(new Event('resize'));
-        });
-    } catch (e) {}
+// syncActiveViewAds is managed by js/ads.js (fallback kept only if module absent)
+if (typeof window.syncActiveViewAds !== 'function') {
+    window.syncActiveViewAds = function() {};
 }
 
 function focusGuestJoinInput() {
@@ -2375,59 +2535,108 @@ async function initMagicPeer(targetPeerId, targetFileId) {
                 }
                 magicStatus.textContent = 'Receiving Data...';
                 magicFilename.textContent = data.name;
-                fileTransfer = { chunks: [], received: 0, total: data.totalChunks, e2ee: data.e2ee === true, name: data.name, mime: data.mime, isEncrypted: data.isEncrypted, salt: data.salt, iv: data.iv };
+                fileTransfer = {
+                    chunks: new Array(data.totalChunks),
+                    receivedSet: new Set(),
+                    received: 0,
+                    total: data.totalChunks,
+                    size: (typeof data.size === 'number' && data.size >= 0) ? data.size : null,
+                    expectedSha256: data.sha256 ? String(data.sha256).toLowerCase() : null,
+                    e2ee: data.e2ee === true,
+                    name: data.name,
+                    mime: data.mime,
+                    isEncrypted: data.isEncrypted,
+                    salt: data.salt,
+                    iv: data.iv,
+                    completed: false
+                };
             } else if (data.type === 'CLIENT_UPLOAD_CHUNK') {
                 if (fileTransfer && fileTransfer.e2ee && !data.e2ee) {
                     magicStatus.textContent = 'Decryption Failed!';
                     magicStatus.style.color = 'var(--neon-red)';
                     return;
                 }
-                if (fileTransfer) {
+                if (fileTransfer && !fileTransfer.completed && Number.isInteger(data.index) && data.index >= 0 && data.index < fileTransfer.total) {
+                    if (fileTransfer.size !== null && typeof isValidChunkSize === 'function' && !isValidChunkSize(data.chunk, fileTransfer.size, data.index, CHUNK_SIZE)) {
+                        magicStatus.textContent = `Transfer failed: invalid chunk ${data.index} size.`;
+                        magicStatus.style.color = 'var(--neon-red)';
+                        return;
+                    }
+                    if (!fileTransfer.receivedSet.has(data.index)) {
+                        fileTransfer.receivedSet.add(data.index);
+                        fileTransfer.received++;
+                    }
                     fileTransfer.chunks[data.index] = data.chunk;
-                    fileTransfer.received++;
-                    
+
                     const pct = Math.floor((fileTransfer.received / fileTransfer.total) * 100);
                     magicProgressBar.style.width = pct + '%';
                     magicProgressText.textContent = pct + '%';
-                    
+
                     if (fileTransfer.received === fileTransfer.total) {
-                        magicStatus.textContent = 'Download Complete!';
-                        magicStatus.style.color = 'var(--neon-green)';
-                        const fileBlob = new Blob(fileTransfer.chunks, { type: fileTransfer.mime });
-                        
-                        const finalizeMagic = (blobToSave) => {
-                            const a = document.createElement('a');
-                            a.href = URL.createObjectURL(blobToSave);
-                            a.download = fileTransfer.name;
-                            a.click();
-                            
-                            setTimeout(() => {
-                                conn.send({ type: 'UPLOAD_COMPLETE', fileId: targetFileId });
-                                setTimeout(() => { conn.close(); }, 500);
-                            }, 1000);
-                        };
-                        
-                        if (fileTransfer.isEncrypted) {
-                            (async () => {
-                                const pwd = await cyberPrompt("This file is encrypted. Enter Vault Password:", "", "VAULT DECRYPTION");
-                                if (!pwd) {
-                                    magicStatus.textContent = 'Decryption cancelled.';
+                        (async () => {
+                            magicStatus.textContent = 'Verifying file integrity (SHA-256)...';
+                            magicStatus.style.color = 'var(--lc-premium, #A78BFA)';
+                            const fileBlob = new Blob(fileTransfer.chunks, { type: fileTransfer.mime });
+                            if (fileTransfer.size !== null && fileBlob.size !== fileTransfer.size) {
+                                magicStatus.textContent = `Verification failed: expected ${fileTransfer.size} bytes, got ${fileBlob.size} bytes.`;
+                                magicStatus.style.color = 'var(--neon-red)';
+                                return;
+                            }
+                            if (fileTransfer.expectedSha256 && typeof computeSha256Hex === 'function') {
+                                const actualHash = await computeSha256Hex(fileBlob);
+                                if (actualHash !== fileTransfer.expectedSha256) {
+                                    magicStatus.textContent = 'Verification failed: SHA-256 checksum mismatch.';
                                     magicStatus.style.color = 'var(--neon-red)';
                                     return;
                                 }
-                                try {
-                                    const buffer = await fileBlob.arrayBuffer();
-                                    const decryptedBuffer = await decryptFile(buffer, pwd, fileTransfer.salt, fileTransfer.iv);
-                                    const decryptedBlob = new Blob([decryptedBuffer], { type: fileTransfer.mime });
-                                    finalizeMagic(decryptedBlob);
-                                } catch(e) {
-                                    magicStatus.textContent = 'Decryption Failed!';
-                                    magicStatus.style.color = 'var(--neon-red)';
+                            }
+
+                            const finalizeMagic = (blobToSave) => {
+                                fileTransfer.completed = true;
+                                magicStatus.textContent = 'Verified & Download Complete!';
+                                magicStatus.style.color = 'var(--neon-green)';
+                                const a = document.createElement('a');
+                                const objUrl = URL.createObjectURL(blobToSave);
+                                a.href = objUrl;
+                                a.download = sanitizeFilename(fileTransfer.name);
+                                document.body.appendChild(a);
+                                a.click();
+                                setTimeout(() => { if (a.parentNode) a.remove(); URL.revokeObjectURL(objUrl); }, 10000);
+                                setTimeout(() => {
+                                    conn.send({ type: 'UPLOAD_COMPLETE', fileId: targetFileId });
+                                    setTimeout(() => { conn.close(); }, 500);
+                                }, 1000);
+                            };
+
+                            if (fileTransfer.isEncrypted) {
+                                while (true) {
+                                    magicStatus.textContent = 'Awaiting password...';
+                                    magicStatus.style.color = 'var(--lc-warn, #FFB454)';
+                                    const pwd = await cyberPrompt("This file is encrypted. Enter Vault Password:", "", "VAULT DECRYPTION");
+                                    if (pwd === null) {
+                                        magicStatus.textContent = 'Decryption canceled.';
+                                        magicStatus.style.color = 'var(--neon-red)';
+                                        return;
+                                    }
+                                    magicStatus.textContent = 'Decrypting...';
+                                    magicStatus.style.color = 'var(--lc-premium, #A78BFA)';
+                                    try {
+                                        const buffer = await fileBlob.arrayBuffer();
+                                        const decryptedBuffer = await decryptFile(buffer, pwd, fileTransfer.salt, fileTransfer.iv);
+                                        const decryptedBlob = new Blob([decryptedBuffer], { type: fileTransfer.mime });
+                                        finalizeMagic(decryptedBlob);
+                                        return;
+                                    } catch (e) {
+                                        magicStatus.textContent = 'Wrong password — retry without re-downloading.';
+                                        magicStatus.style.color = 'var(--neon-red)';
+                                        const retry = await cyberConfirm('Incorrect password. Try another password? (File is already verified locally.)', 'DECRYPTION FAILED', true);
+                                        if (!retry) return;
+                                    }
                                 }
-                            })();
-                        } else {
-                            finalizeMagic(fileBlob);
-                        }
+                            } else {
+                                finalizeMagic(fileBlob);
+                            }
+                        })();
                     }
                 }
             }
@@ -3521,17 +3730,28 @@ async function initHost() {
             clearTimeout(hostOpenTimeout);
             if (hostReconnectTimer) { clearTimeout(hostReconnectTimer); hostReconnectTimer = null; }
             hostVanityRetries = 0;
+            if (window.LocalCastNetwork) window.LocalCastNetwork.clearConnectionError();
             updateStatus('HOST ACTIVE', 'online');
             const displayCode = formatRoomDisplayCode(id);
             const connectUrl = getHostShareUrl(id);
-            
-            renderHostQR(connectUrl);
+
+            // Lazy-load QR only if the Share modal is currently open; otherwise render on open
+            if (shareModal && !shareModal.classList.contains('hidden')) {
+                renderHostQR(connectUrl);
+            }
             if (joinInfo) joinInfo.classList.remove('hidden');
             if (joinUrl) joinUrl.textContent = connectUrl;
             const shareRoomCodeDisplay = document.getElementById('share-room-code-display');
             if (shareRoomCodeDisplay) shareRoomCodeDisplay.textContent = displayCode;
+            const heroRoomDisplay = document.getElementById('hero-room-code-display');
+            if (heroRoomDisplay) heroRoomDisplay.textContent = displayCode;
             const vanityInputEl = document.getElementById('vanity-room-input');
             if (vanityInputEl && customVanitySlug) vanityInputEl.value = customVanitySlug.toUpperCase();
+            if (window.LocalCastSettings && window.LocalCastNetwork) {
+                const expiryMins = window.LocalCastSettings.get('roomExpiryMinutes');
+                if (expiryMins > 0) window.LocalCastNetwork.setRoomExpiration(expiryMins);
+                window.LocalCastNetwork.inspectPeerConnections().catch(() => {});
+            }
             logRoomActivity(`Host mesh online (${displayCode})`, 'success');
             
         });
@@ -4245,8 +4465,26 @@ async function initHost() {
                     }
                     const safeName = sanitizeFilename(data.name);
                     const safeThumb = sanitizeThumbnailUrl(data.thumbnail);
-                    incomingTransfers[data.id] = { peerId: conn.peer, chunks: [], received: 0, total: Math.max(1, Number(data.totalChunks) || 1), e2ee: data.e2ee === true, name: safeName, mime: data.mime, size: data.size || (data.totalChunks * CHUNK_SIZE), path: data.path, targetFolderId: data.targetFolderId, thumbnail: safeThumb };
-                    createTransferItem(data.id, safeName, 'download');
+                    const hasExplicitSize = (typeof data.size === 'number' && Number.isFinite(data.size) && data.size >= 0);
+                    const totalChunks = Math.max(1, Number(data.totalChunks) || 1);
+                    incomingTransfers[data.id] = {
+                        peerId: conn.peer,
+                        chunks: new Array(totalChunks),
+                        receivedSet: new Set(),
+                        received: 0,
+                        total: totalChunks,
+                        e2ee: data.e2ee === true,
+                        name: safeName,
+                        mime: data.mime,
+                        size: hasExplicitSize ? data.size : (totalChunks * CHUNK_SIZE),
+                        hasExplicitSize,
+                        expectedSha256: data.sha256 ? String(data.sha256).toLowerCase() : null,
+                        path: data.path,
+                        targetFolderId: data.targetFolderId,
+                        thumbnail: safeThumb,
+                        finalizing: false
+                    };
+                    createTransferItem(data.id, safeName, 'download', { totalChunks, totalSize: incomingTransfers[data.id].size, initialState: 'receiving' });
                 }
             } else if (data.type === 'CLIENT_UPLOAD_CHUNK' && conn.isAuthenticated) {
                 if (!conn.permissions || !conn.permissions.upload) return;
@@ -4256,20 +4494,35 @@ async function initHost() {
                     return;
                 }
                 const chunkSize = data.chunk ? (data.chunk.byteLength || data.chunk.size || 0) : 0;
-                if (transfer && transfer.peerId === conn.peer && data.chunk && data.index >= 0 && data.index < transfer.total) {
-                    if (transfer.chunks[data.index] === undefined) {
+                if (transfer && !transfer.finalizing && transfer.peerId === conn.peer && data.chunk && Number.isInteger(data.index) && data.index >= 0 && data.index < transfer.total) {
+                    if (transfer.hasExplicitSize && typeof isValidChunkSize === 'function' && !isValidChunkSize(data.chunk, transfer.size, data.index, CHUNK_SIZE)) {
+                        console.warn(`Rejected invalid upload chunk ${data.index} for ${data.id}`);
+                        failTransfer(data.id, 'CHUNK_SIZE_MISMATCH');
+                        delete incomingTransfers[data.id];
+                        conn.send({ type: 'ALERT', message: `Upload rejected: corrupted chunk ${data.index} for "${transfer.name}".` });
+                        return;
+                    }
+                    if (!transfer.receivedSet.has(data.index)) {
+                        transfer.receivedSet.add(data.index);
                         transfer.received++;
                     }
                     transfer.chunks[data.index] = data.chunk;
-                    updateTransferProgress(data.id, chunkSize, transfer.size);
+                    updateTransferProgress(data.id, chunkSize, transfer.size, data.index);
                     const now = Date.now();
                     if (window.triggerCyberspaceBeam && (!transfer.lastBeamTime || now - transfer.lastBeamTime > 250)) {
                         transfer.lastBeamTime = now;
                         window.triggerCyberspaceBeam(conn.peer, 'host', '#00f0ff');
                     }
                     if (transfer.received === transfer.total) {
-                        finishTransfer(data.id);
+                        transfer.finalizing = true;
                         const fileBlob = new Blob(transfer.chunks, { type: transfer.mime });
+                        transfer.chunks = [];
+                        if (transfer.hasExplicitSize && fileBlob.size !== transfer.size) {
+                            failTransfer(data.id, `SIZE_MISMATCH (${fileBlob.size}/${transfer.size}B)`);
+                            delete incomingTransfers[data.id];
+                            conn.send({ type: 'ALERT', message: `Upload rejected: size mismatch for "${transfer.name}".` });
+                            return;
+                        }
                         const fileObj = new File([fileBlob], transfer.name, { type: transfer.mime });
                         const newId = 'file_' + Math.random().toString(36).substr(2);
                         
@@ -4279,6 +4532,7 @@ async function initHost() {
                             if (found && found.type === 'folder') current = found;
                         }
                         if (!isNodeAuthorizedForConnection(current, conn)) {
+                            failTransfer(data.id, 'UNAUTHORIZED');
                             delete incomingTransfers[data.id];
                             conn.send({ type: 'ALERT', message: 'Upload rejected: Target folder is locked or unauthorized.' });
                             return;
@@ -4296,6 +4550,7 @@ async function initHost() {
                                 }
                                 current = existing;
                                 if (!isNodeAuthorizedForConnection(current, conn)) {
+                                    failTransfer(data.id, 'UNAUTHORIZED');
                                     delete incomingTransfers[data.id];
                                     conn.send({ type: 'ALERT', message: 'Upload rejected: Subfolder is locked or unauthorized.' });
                                     return;
@@ -4305,6 +4560,21 @@ async function initHost() {
                         
                         delete incomingTransfers[data.id];
                         (async () => {
+                            if (window.LocalCastTransfers) {
+                                window.LocalCastTransfers.updateTransferState(data.id, 'verifying', 'Checking size & SHA-256');
+                            }
+                            let verifiedHash = null;
+                            if (typeof computeSha256Hex === 'function') {
+                                try {
+                                    verifiedHash = await computeSha256Hex(fileBlob);
+                                    if (transfer.expectedSha256 && verifiedHash !== transfer.expectedSha256) {
+                                        failTransfer(data.id, 'CHECKSUM_MISMATCH');
+                                        conn.send({ type: 'ALERT', message: `Upload rejected: SHA-256 verification failed for "${transfer.name}".` });
+                                        return;
+                                    }
+                                } catch (e) {}
+                            }
+
                             let finalFileObj = fileObj;
                             let isEncrypted = false;
                             let salt = null;
@@ -4323,6 +4593,7 @@ async function initHost() {
 
                             if (nativeNode) {
                                 if (guestNativePermissions[conn.peer] !== 'write') {
+                                    failTransfer(data.id, 'READ ONLY');
                                     conn.send({ type: 'ALERT', message: 'Upload rejected: Read-only access to Native Vault.' });
                                     return;
                                 }
@@ -4332,6 +4603,7 @@ async function initHost() {
                                     let dirHandle = current.nativeHandle;
                                     if (!dirHandle && current.isNativeRoot) dirHandle = nativeVaultHandle;
                                     if (!dirHandle) {
+                                        failTransfer(data.id, 'NATIVE ERROR');
                                         conn.send({ type: 'ALERT', message: 'Upload rejected: Native folder handle unavailable.' });
                                         return;
                                     }
@@ -4345,6 +4617,7 @@ async function initHost() {
                                     isNative = true;
                                 } catch (e) {
                                     console.error("Native save failed", e);
+                                    failTransfer(data.id, 'NATIVE SAVE ERROR');
                                     conn.send({ type: 'ALERT', message: 'Upload failed: Native Vault encryption/save error.' });
                                     return;
                                 }
@@ -4353,6 +4626,7 @@ async function initHost() {
                                     const buffer = await fileBlob.arrayBuffer();
                                     const pass = unlockedVaults[vaultNode.id] || vaultNode.password;
                                     if (!pass) {
+                                        failTransfer(data.id, 'VAULT LOCKED');
                                         conn.send({ type: 'ALERT', message: 'Upload rejected: Target Vault is locked.' });
                                         return;
                                     }
@@ -4361,14 +4635,22 @@ async function initHost() {
                                     isEncrypted = true;
                                     salt = encData.salt;
                                     iv = encData.iv;
+                                    if (typeof computeSha256Hex === 'function') {
+                                        try { verifiedHash = await computeSha256Hex(finalFileObj); } catch (e) { verifiedHash = null; }
+                                    } else {
+                                        verifiedHash = null;
+                                    }
                                 } catch(e) {
                                     console.error("Guest Vault upload failed:", e);
+                                    failTransfer(data.id, 'VAULT ENCRYPT ERROR');
                                     conn.send({ type: 'ALERT', message: 'Upload failed: Vault encryption error.' });
                                     return;
                                 }
                             }
 
-                            current.children.push({ id: newId, name: transfer.name, type: 'file', size: transfer.size, mime: transfer.mime, fileObj: finalFileObj, parent: current, thumbnail: transfer.thumbnail, isEncrypted, salt, iv, nativeHandle, isNative });
+                            const storedSize = finalFileObj ? finalFileObj.size : fileBlob.size;
+                            current.children.push({ id: newId, name: transfer.name, type: 'file', size: storedSize, mime: transfer.mime, fileObj: finalFileObj, sha256: verifiedHash, parent: current, thumbnail: transfer.thumbnail, isEncrypted, salt, iv, nativeHandle, isNative });
+                            finishTransfer(data.id, { verified: true, sha256: verifiedHash, encrypted: isEncrypted, size: storedSize });
                             saveVFSToDB();
                             renderHostExplorer();
                             broadcastTree();
@@ -4404,7 +4686,7 @@ async function initHost() {
                             safeSend(conn, { type: 'ALERT', message: 'Move failed: Native Vault items cannot be moved via P2P.' });
                         } else if (findSecurityBoundary(node.parent || node) !== findSecurityBoundary(target)) {
                             safeSend(conn, { type: 'ALERT', message: 'Move failed: Cannot move items across Vault or locked folder boundaries.' });
-                        } else if (moveNode(data.id, data.targetFolderId)) {
+                        } else if (await moveNode(data.id, data.targetFolderId)) {
                             saveVFSToDB();
                             renderHostExplorer();
                             broadcastTree();
@@ -4496,7 +4778,7 @@ async function initHost() {
                     const isNative = !!(node && (node.isNative || node.isNativeRoot || (node.parent && node.parent.isNative)));
                     if (isNative && guestNativePermissions[conn.peer] !== 'write') {
                         safeSend(conn, { type: 'ALERT', message: 'Delete failed: Read-only access to Native Vault.' });
-                    } else if (node && node.parent && !node.isLocked && !node.parent.isLocked && !node.isNativeRoot && isNodeAuthorizedForConnection(node, conn)) {
+                    } else if (node && node.parent && !node.isNativeRoot && isNodeAuthorizedForConnection(node, conn)) {
                         const fileItems = typeof collectSubtreeFileIds === 'function' ? collectSubtreeFileIds(node) : [];
                         if (typeof purgeSwarmCacheForFileIds === 'function' && fileItems.length) purgeSwarmCacheForFileIds(fileItems);
                         node.parent.children = node.parent.children.filter(c => c.id !== data.id);
@@ -4513,6 +4795,7 @@ async function initHost() {
                         if (!node.isEncrypted) {
                             node.size = plainBlob.size;
                             node.fileObj = new File([plainBlob], node.name, { type: 'text/plain' });
+                            node.sha256 = null;
                         }
                         if (node._textSyncTimer) clearTimeout(node._textSyncTimer);
                         const latestText = data.text;
@@ -4540,6 +4823,8 @@ async function initHost() {
                             }
                             node.fileObj = new File([fileBlob], node.name, { type: 'text/plain' });
                             node.size = fileBlob.size;
+                            node.sha256 = null;
+                            if (typeof purgeSwarmCacheForFileIds === 'function') purgeSwarmCacheForFileIds([node.id]);
                             await saveVFSToDB();
                             broadcastTree();
                             renderHostExplorer();
@@ -4787,15 +5072,21 @@ function broadcastTree(immediate = false) {
 }
 
 async function generateZipBlob(targetConn = null) {
+    if (typeof JSZip === 'undefined' && window.LocalCastLazyLoader) {
+        await window.LocalCastLazyLoader.load('jszip');
+    }
     const zip = new JSZip();
-    
+    const isBurnNode = (n) => (window.LocalCastVault && typeof window.LocalCastVault.isNodeBurnProtected === 'function')
+        ? window.LocalCastVault.isNodeBurnProtected(n)
+        : !!(n && (n.isBurn || n.burnMaxDownloads || n.burnExpiresAt));
+
     async function addNodeToZip(node, currentZipFolder) {
         for (const child of node.children) {
             if (targetConn && !isNodeAuthorizedForConnection(child, targetConn)) {
                 continue; // Skip unauthorized files or locked folders for guest download
             }
-            if (targetConn && (child.isBurn || child.burnMaxDownloads || child.burnExpiresAt)) {
-                continue; // Never bypass Burn-After-Download counters via bulk ZIP download
+            if (isBurnNode(child)) {
+                continue; // Never bypass Burn-After-Download limits via bulk ZIP download (Host or Guest)
             }
             if (!targetConn && child.isHidden && !hostRevealDeadDrops) {
                 continue;
@@ -4813,7 +5104,7 @@ async function generateZipBlob(targetConn = null) {
             }
         }
     }
-    
+
     await addNodeToZip(vfs.root, zip);
     return await zip.generateAsync({ type: 'blob' });
 }
@@ -5214,6 +5505,15 @@ async function processFiles(files) {
             }
         }
 
+        let fileSha256 = null;
+        if (finalFileObj && typeof computeSha256Hex === 'function') {
+            try {
+                fileSha256 = await computeSha256Hex(finalFileObj);
+            } catch (hashErr) {
+                console.warn('SHA-256 compute skipped for', file.name, hashErr);
+            }
+        }
+
         if (file.webkitRelativePath) {
             const parts = file.webkitRelativePath.split('/');
             let current = vfs.currentDir;
@@ -5233,6 +5533,7 @@ async function processFiles(files) {
                 mime: file.type,
                 fileObj: finalFileObj,
                 isEncrypted, salt, iv,
+                sha256: fileSha256,
                 nativeHandle,
                 isNative: !!nativeHandle,
                 thumbnail: thumbnailData
@@ -5245,13 +5546,14 @@ async function processFiles(files) {
                 mime: file.type,
                 fileObj: finalFileObj,
                 isEncrypted, salt, iv,
+                sha256: fileSha256,
                 nativeHandle,
                 isNative: !!nativeHandle,
                 thumbnail: thumbnailData
             });
         }
         updateTransferProgress(localTransferId, finalSize, finalSize);
-        finishTransfer(localTransferId);
+        finishTransfer(localTransferId, { verified: !!fileSha256, sha256: fileSha256, skipHistory: true });
         renderHostExplorer();
     }
     saveVFSToDB();
@@ -5264,25 +5566,23 @@ async function processFiles(files) {
     }
 }
 
-function moveNode(nodeId, targetFolderId, autoRender = true) {
+async function moveNode(nodeId, targetFolderId, autoRender = true) {
+    if (window.LocalCastVault && typeof window.LocalCastVault.moveNodeWithVaultRekey === 'function') {
+        return await window.LocalCastVault.moveNodeWithVaultRekey(nodeId, targetFolderId, autoRender);
+    }
     const node = vfs.findNode(nodeId);
     const target = vfs.findNode(targetFolderId);
-    
     if (!node || !target || target.type !== 'folder') return false;
-    
     let curr = target;
-    while(curr) {
-        if(curr.id === node.id) return false;
+    while (curr) {
+        if (curr.id === node.id) return false;
         curr = curr.parent;
     }
-    
     if (node.parent) {
         node.parent.children = node.parent.children.filter(c => c.id !== node.id);
     }
-    
     node.parent = target;
     target.children.push(node);
-    
     if (autoRender) {
         saveVFSToDB();
         renderHostExplorer();
@@ -5620,7 +5920,7 @@ function renderHostExplorer() {
             item.addEventListener('dragleave', () => {
                 item.style.borderColor = child.isHoneyPot ? '#ff00ff' : 'transparent';
             });
-            item.addEventListener('drop', (e) => {
+            item.addEventListener('drop', async (e) => {
                 item.style.borderColor = child.isHoneyPot ? '#ff00ff' : 'transparent';
                 if (hasFilesTransfer(e)) {
                     dragCounter = 0;
@@ -5632,9 +5932,9 @@ function renderHostExplorer() {
                 try {
                     const ids = JSON.parse(e.dataTransfer.getData('application/json'));
                     let moved = false;
-                    ids.forEach(id => {
-                        if (id !== child.id && moveNode(id, child.id, false)) moved = true;
-                    });
+                    for (const id of ids) {
+                        if (id !== child.id && await moveNode(id, child.id, false)) moved = true;
+                    }
                     if (moved) {
                         selectedNodes.clear();
                         saveVFSToDB();
@@ -5644,7 +5944,7 @@ function renderHostExplorer() {
                 } catch(err) {
                     // Fallback
                     const draggedId = e.dataTransfer.getData('text/plain');
-                    if (draggedId && draggedId !== child.id) moveNode(draggedId, child.id);
+                    if (draggedId && draggedId !== child.id) await moveNode(draggedId, child.id);
                 }
             });
             
@@ -5767,7 +6067,7 @@ function renderBreadcrumbs(currentDir, container, onClick) {
             crumb.style.color = '';
             crumb.style.textShadow = '';
         });
-        crumb.addEventListener('drop', (e) => {
+        crumb.addEventListener('drop', async (e) => {
             crumb.style.color = '';
             crumb.style.textShadow = '';
             if (hasFilesTransfer(e)) {
@@ -5781,9 +6081,9 @@ function renderBreadcrumbs(currentDir, container, onClick) {
                 try {
                     const ids = JSON.parse(e.dataTransfer.getData('application/json'));
                     let moved = false;
-                    ids.forEach(id => {
-                        if (id !== node.id && moveNode(id, node.id, false)) moved = true;
-                    });
+                    for (const id of ids) {
+                        if (id !== node.id && await moveNode(id, node.id, false)) moved = true;
+                    }
                     if (moved) {
                         selectedNodes.clear();
                         saveVFSToDB();
@@ -5792,7 +6092,7 @@ function renderBreadcrumbs(currentDir, container, onClick) {
                     }
                 } catch(err) {
                     const draggedId = e.dataTransfer.getData('text/plain');
-                    if (draggedId && draggedId !== node.id) moveNode(draggedId, node.id);
+                    if (draggedId && draggedId !== node.id) await moveNode(draggedId, node.id);
                 }
             } else if (hostConnection && hostConnection.open) {
                 if (!myPermissions || (!myPermissions.delete && !myPermissions.edit)) return;
@@ -6143,6 +6443,7 @@ async function initClient() {
                 clientConnectionTimeout = null;
             }
             console.error("PeerJS Client Error:", err);
+            const rec = window.LocalCastNetwork ? window.LocalCastNetwork.recordConnectionError(err.type, err.message) : null;
             if (err.type === 'unavailable-id' || err.type === 'server-error' || err.type === 'socket-error' || err.type === 'network' || err.type === 'socket-closed') {
                 if (peer && !peer.destroyed && peer.id && typeof peer.reconnect === 'function' && peer.disconnected) {
                     updateStatus('RECONNECTING...', 'offline');
@@ -6153,9 +6454,10 @@ async function initClient() {
                 }
             } else if (err.type === 'peer-unavailable') {
                 updateStatus('HOST NOT FOUND', 'offline');
-                showToast("Host room unavailable or offline.");
+                showToast(rec ? rec.explanation.summary : "Host room unavailable or offline.");
             } else {
                 updateStatus('HOST OFFLINE', 'offline');
+                if (rec) showToast(rec.explanation.title + ': ' + rec.explanation.summary);
             }
         });
 
@@ -6181,13 +6483,15 @@ async function initClient() {
             updateStatus('CONNECTING TO HOST...', 'offline');
             
             if (clientConnectionTimeout) clearTimeout(clientConnectionTimeout);
+            const connTimeoutMs = (window.LC_CONFIG && window.LC_CONFIG.CONNECTION_TIMEOUT_MS) || 12000;
             clientConnectionTimeout = setTimeout(() => {
                 clientConnectionTimeout = null;
                 if (!hostConnection || !hostConnection.open) {
-                    updateStatus('HOST OFFLINE', 'offline');
-                    showToast("Host room unavailable. Check the room code and try again.");
+                    updateStatus('CONNECTION TIMED OUT', 'offline');
+                    const rec = window.LocalCastNetwork ? window.LocalCastNetwork.recordConnectionError('timeout', 'ICE / WebRTC handshake timed out') : null;
+                    showToast(rec ? rec.explanation.summary : "Could not connect directly. Check room code or configure a TURN relay in Settings.");
                 }
-            }, 7000);
+            }, connTimeoutMs);
 
             try {
                 hostConnection = peer.connect(roomCode, { reliable: true });
@@ -6204,18 +6508,21 @@ async function initClient() {
                     clearTimeout(clientConnectionTimeout);
                     clientConnectionTimeout = null;
                 }
+                if (window.LocalCastNetwork) window.LocalCastNetwork.clearConnectionError();
                 updateStatus('CONNECTED TO HOST', 'online');
                 showToast("Connected to host mesh!");
                 showClientView();
                 sendEcdhHandshake(hostConnection);
                 refreshE2eeBadge();
+                if (window.LocalCastNetwork) window.LocalCastNetwork.inspectPeerConnections().catch(() => {});
             });
 
-            hostConnection.on('error', () => {
+            hostConnection.on('error', (err) => {
                 if (clientConnectionTimeout) {
                     clearTimeout(clientConnectionTimeout);
                     clientConnectionTimeout = null;
                 }
+                if (window.LocalCastNetwork) window.LocalCastNetwork.recordConnectionError('ice-failed', err && err.message ? err.message : '');
                 updateStatus('CONNECTION FAILED', 'offline');
             });
         
@@ -6261,7 +6568,11 @@ async function initClient() {
                 handleGuestSwarmChunkRequest(hostConnection, data.fileId, data.chunkIndex, data.requesterPeer);
                 return;
             } else if (data.type === 'SWARM_CHUNK_DATA') {
-                handleIncomingSwarmChunk(data.fileId, data.chunkIndex, data.chunk, data.fromPeer || hostConnection.peer);
+                handleIncomingSwarmChunk(data.fileId, data.chunkIndex, data.chunk, data.fromPeer || hostConnection.peer, { sha256: data.sha256 || null });
+                return;
+            } else if (data.type === 'ROOM_EXPIRED') {
+                updateStatus('ROOM EXPIRED', 'offline');
+                showToast(data.message || 'The host room timer expired.');
                 return;
             } else if (data.type === 'SWARM_HAVE') {
                 registerSwarmHave(data.fromPeer || hostConnection.peer, data.fileId, data.chunkIndex);
@@ -6372,8 +6683,24 @@ async function initClient() {
                 renderClientExplorer();
             } else if (data.type === 'FILE_CHUNK_START' || data.type === 'ZIP_CHUNK_START') {
                 if (peerRequiresE2EE(hostConnection.peer) && data.e2ee !== true) return;
-                incomingTransfers[data.id] = { chunks: [], received: 0, total: data.totalChunks, e2ee: data.e2ee === true, name: data.name, mime: data.mime, size: data.size || (data.totalChunks * CHUNK_SIZE), isEncrypted: data.isEncrypted, salt: data.salt, iv: data.iv };
-                createTransferItem(data.id, data.name, 'download');
+                const expectedSize = (typeof data.size === 'number' && data.size >= 0) ? data.size : (data.totalChunks * CHUNK_SIZE);
+                incomingTransfers[data.id] = {
+                    chunks: new Array(data.totalChunks),
+                    receivedSet: new Set(),
+                    received: 0,
+                    total: data.totalChunks,
+                    e2ee: data.e2ee === true,
+                    name: data.name,
+                    mime: data.mime,
+                    size: expectedSize,
+                    hasExplicitSize: (typeof data.size === 'number' && data.size >= 0),
+                    expectedSha256: data.sha256 ? String(data.sha256).toLowerCase() : null,
+                    isEncrypted: !!data.isEncrypted,
+                    salt: data.salt,
+                    iv: data.iv,
+                    finalizing: false
+                };
+                createTransferItem(data.id, data.name, 'download', { totalChunks: data.totalChunks, totalSize: expectedSize, initialState: 'receiving' });
                 const pct = document.getElementById(data.type === 'ZIP_CHUNK_START' ? 'client-progress-text' : 'preview-progress-text');
                 if (pct) pct.textContent = '0%';
             } else if (data.type === 'FILE_CHUNK' || data.type === 'ZIP_CHUNK') {
@@ -6382,13 +6709,20 @@ async function initClient() {
                     console.warn('Rejected unencrypted chunk for E2EE transfer:', data.id);
                     return;
                 }
-                if (transfer && data.chunk && data.index >= 0 && data.index < transfer.total) {
+                if (transfer && !transfer.finalizing && data.chunk && Number.isInteger(data.index) && data.index >= 0 && data.index < transfer.total) {
+                    if (transfer.hasExplicitSize && typeof isValidChunkSize === 'function' && !isValidChunkSize(data.chunk, transfer.size, data.index, CHUNK_SIZE)) {
+                        console.warn(`Rejected invalid chunk ${data.index} for ${data.id}`);
+                        failTransfer(data.id, 'CHUNK_SIZE_MISMATCH');
+                        delete incomingTransfers[data.id];
+                        return;
+                    }
                     const chunkLen = data.chunk.byteLength || data.chunk.size || 0;
-                    if (transfer.chunks[data.index] === undefined) {
+                    if (!transfer.receivedSet.has(data.index)) {
+                        transfer.receivedSet.add(data.index);
                         transfer.received++;
                     }
                     transfer.chunks[data.index] = data.chunk;
-                    updateTransferProgress(data.id, chunkLen, transfer.size);
+                    updateTransferProgress(data.id, chunkLen, transfer.size, data.index);
                     const now = Date.now();
                     if (window.triggerCyberspaceBeam && (!transfer.lastBeamTime || now - transfer.lastBeamTime > 250)) {
                         transfer.lastBeamTime = now;
@@ -6405,72 +6739,72 @@ async function initClient() {
                     const pctVal = Math.floor((transfer.received / transfer.total) * 100);
                     const pct = document.getElementById(data.type === 'ZIP_CHUNK' ? 'client-progress-text' : 'preview-progress-text');
                     if (pct) pct.textContent = `${pctVal}%`;
-                    
+
                     if (transfer.received === transfer.total) {
-                        finishTransfer(data.id);
-                        clearCachedTransfer(data.id, transfer.total);
-                        const blob = new Blob(transfer.chunks, { type: transfer.mime });
-                        if (transfer.isEncrypted) {
-                            let pass = null;
-                            const targetNode = findClientNode(clientVFS, data.id);
-                            let curDir = targetNode ? targetNode.parent : clientCurrentDir;
-                            while (curDir) {
-                                const candidate = clientUnlockedVaults[curDir.id];
-                                if (typeof candidate === 'string' && candidate.length > 0) {
-                                    pass = candidate;
-                                    break;
+                        transfer.finalizing = true;
+                        (async () => {
+                            if (window.LocalCastTransfers) {
+                                window.LocalCastTransfers.updateTransferState(data.id, 'verifying', 'Checking size & SHA-256');
+                            }
+                            const blob = new Blob(transfer.chunks, { type: transfer.mime });
+                            transfer.chunks = [];
+                            if (transfer.hasExplicitSize && blob.size !== transfer.size) {
+                                failTransfer(data.id, `SIZE_MISMATCH (${blob.size}/${transfer.size}B)`);
+                                delete incomingTransfers[data.id];
+                                return;
+                            }
+                            let actualHash = null;
+                            if (typeof computeSha256Hex === 'function') {
+                                actualHash = await computeSha256Hex(blob);
+                                if (transfer.expectedSha256 && actualHash !== transfer.expectedSha256) {
+                                    clearCachedTransfer(data.id, transfer.total);
+                                    failTransfer(data.id, 'CHECKSUM_MISMATCH');
+                                    delete incomingTransfers[data.id];
+                                    return;
                                 }
-                                curDir = curDir.parent;
                             }
-                            if (!pass && clientCurrentDir && typeof clientUnlockedVaults[clientCurrentDir.id] === 'string') {
-                                pass = clientUnlockedVaults[clientCurrentDir.id];
-                            }
-                            if (typeof pass === 'string' && pass.length > 0) {
-                                (async () => {
-                                    try {
-                                        const buffer = await blob.arrayBuffer();
-                                        const decryptedBuffer = await decryptFile(buffer, pass, transfer.salt, transfer.iv);
-                                        const decryptedBlob = new Blob([decryptedBuffer], { type: transfer.mime });
-                                        triggerDownload(decryptedBlob, transfer.name, transfer.mime, data.id);
-                                    } catch (e) {
-                                        cyberAlert("Decryption failed: " + e.message, "DECRYPTION ERROR", true);
+                            if (transfer.isEncrypted) {
+                                let pass = null;
+                                const targetNode = findClientNode(clientVFS, data.id);
+                                let curDir = targetNode ? targetNode.parent : clientCurrentDir;
+                                while (curDir) {
+                                    const candidate = clientUnlockedVaults[curDir.id];
+                                    if (typeof candidate === 'string' && candidate.length > 0) {
+                                        pass = candidate;
+                                        break;
                                     }
-                                })();
+                                    curDir = curDir.parent;
+                                }
+                                if (!pass && clientCurrentDir && typeof clientUnlockedVaults[clientCurrentDir.id] === 'string') {
+                                    pass = clientUnlockedVaults[clientCurrentDir.id];
+                                }
+                                await decryptVerifiedBlobWithRetry({
+                                    fileId: data.id,
+                                    fileName: transfer.name,
+                                    fileMime: transfer.mime,
+                                    encryptedBlob: blob,
+                                    salt: transfer.salt,
+                                    iv: transfer.iv,
+                                    cachedPassword: pass,
+                                    sha256: actualHash,
+                                    totalChunks: transfer.total,
+                                    onDecrypted: async (decryptedBlob) => {
+                                        triggerDownload(decryptedBlob, transfer.name, transfer.mime, data.id);
+                                        finishTransfer(data.id, { verified: true, sha256: actualHash, encrypted: true, size: decryptedBlob.size });
+                                        clearCachedTransfer(data.id, transfer.total);
+                                    },
+                                    onCancel: () => {
+                                        clearCachedTransfer(data.id, transfer.total);
+                                    }
+                                });
+                                delete incomingTransfers[data.id];
                             } else {
-                                vaultPasswordModal.classList.remove('hidden');
-                                vaultPasswordInput.value = '';
-                                if (window._activeVaultDecryptHandler) {
-                                    btnConfirmVaultPassword.removeEventListener('click', window._activeVaultDecryptHandler);
-                                }
-                                
-                                const handleClientDecrypt = async () => {
-                                    const manualPass = vaultPasswordInput.value;
-                                    if (!manualPass) return cyberAlert("Password required to decrypt!", "SECURITY NOTICE", true);
-                                    try {
-                                        const buffer = await blob.arrayBuffer();
-                                        const decryptedBuffer = await decryptFile(buffer, manualPass, transfer.salt, transfer.iv);
-                                        btnConfirmVaultPassword.removeEventListener('click', handleClientDecrypt);
-                                        window._activeVaultDecryptHandler = null;
-                                        vaultPasswordModal.classList.add('hidden');
-                                        const decryptedBlob = new Blob([decryptedBuffer], { type: transfer.mime });
-                                        triggerDownload(decryptedBlob, transfer.name, transfer.mime, data.id);
-                                    } catch (e) {
-                                        cyberAlert("Decryption failed: " + e.message, "DECRYPTION ERROR", true);
-                                    }
-                                };
-                                
-                                window._activeVaultDecryptHandler = handleClientDecrypt;
-                                btnConfirmVaultPassword.addEventListener('click', handleClientDecrypt);
-                                btnCloseVaultModal.addEventListener('click', () => {
-                                    btnConfirmVaultPassword.removeEventListener('click', handleClientDecrypt);
-                                    window._activeVaultDecryptHandler = null;
-                                    vaultPasswordModal.classList.add('hidden');
-                                }, { once: true });
+                                triggerDownload(blob, transfer.name, transfer.mime, data.id);
+                                finishTransfer(data.id, { verified: true, sha256: actualHash, size: blob.size });
+                                clearCachedTransfer(data.id, transfer.total);
+                                delete incomingTransfers[data.id];
                             }
-                        } else {
-                            triggerDownload(blob, transfer.name, transfer.mime, data.id);
-                        }
-                        delete incomingTransfers[data.id];
+                        })();
                     }
                 }
             } else if (data.type === 'ALERT') {
@@ -7170,6 +7504,21 @@ async function processClientFiles(files) {
     // Upload complete
 }
 
+if (btnDownloadMedia) {
+    btnDownloadMedia.addEventListener('click', () => {
+        if (typeof isHost !== 'undefined' && isHost && typeof currentMediaNodeMeta !== 'undefined' && currentMediaNodeMeta && currentMediaNodeMeta.id) {
+            const targetId = currentMediaNodeMeta.id;
+            const node = vfs.findNode(targetId);
+            if (node && ((window.LocalCastVault && window.LocalCastVault.isNodeBurnProtected(node)) || node.isBurn || node.burnMaxDownloads || node.burnExpiresAt)) {
+                // Defer slightly so the browser initiates the anchor blob download before burn purge updates VFS
+                setTimeout(() => {
+                    consumeBurnNodeOnHost(targetId);
+                }, 120);
+            }
+        }
+    });
+}
+
 if (btnCloseMedia) {
     btnCloseMedia.addEventListener('click', () => {
         if (activeMediaStreamDownloader) {
@@ -7707,8 +8056,12 @@ async function sendFileInChunks(conn, fileId, fileBlob, fileName, fileMime, type
     }
     let totalChunks = Math.ceil(fileBlob.size / CHUNK_SIZE);
     if (totalChunks === 0) totalChunks = 1; // Ensure at least 1 chunk for 0-byte files
-    conn.send({ type: typeStr + '_START', id: fileId, name: fileName, mime: fileMime, size: fileBlob.size, totalChunks, ...extraData, e2ee: true });
-    createTransferItem(fileId, fileName, 'upload');
+    let fileSha256 = extraData.sha256 || null;
+    if (!fileSha256 && typeof computeSha256Hex === 'function') {
+        try { fileSha256 = await computeSha256Hex(fileBlob); } catch (e) {}
+    }
+    conn.send({ type: typeStr + '_START', id: fileId, name: fileName, mime: fileMime, size: fileBlob.size, totalChunks, sha256: fileSha256, ...extraData, e2ee: true });
+    createTransferItem(fileId, fileName, 'upload', { totalChunks, totalSize: fileBlob.size, initialState: 'sending' });
 
     const dc = conn.dataChannel || conn._dc;
     const HIGH_WATER_MARK = 2 * 1024 * 1024; // 2 MB pipelined buffer for maximum throughput
@@ -7932,6 +8285,7 @@ editorTextarea.addEventListener('input', () => {
             if (!node.isEncrypted) {
                 node.size = plainBlob.size;
                 node.fileObj = new File([plainBlob], node.name, { type: 'text/plain' });
+                node.sha256 = null;
             }
             if (node._textSyncTimer) clearTimeout(node._textSyncTimer);
             const capturedText = text;
@@ -7959,7 +8313,10 @@ editorTextarea.addEventListener('input', () => {
                 }
                 node.fileObj = new File([fileBlob], node.name, { type: 'text/plain' });
                 node.size = fileBlob.size;
+                node.sha256 = null;
+                if (typeof purgeSwarmCacheForFileIds === 'function') purgeSwarmCacheForFileIds([node.id]);
                 saveVFSToDB();
+                broadcastTree();
             }, 300);
         }
     } else {
@@ -8002,6 +8359,8 @@ btnSaveNote.addEventListener('click', async () => {
             }
             existing.fileObj = new File([finalBlob], existing.name, { type: file.type });
             existing.size = finalBlob.size;
+            existing.sha256 = null;
+            if (typeof purgeSwarmCacheForFileIds === 'function') purgeSwarmCacheForFileIds([existing.id]);
         } else {
             let vaultDir = vfs.currentDir;
             while (vaultDir && !vaultDir.isVault && vaultDir.parent) vaultDir = vaultDir.parent;
@@ -8269,15 +8628,25 @@ if (ctxDownload) {
                 try {
                     const decryptedObj = await getDecryptedFileObj(node);
                     triggerDownload(decryptedObj, node.name, node.mime, node.id);
+                    if ((window.LocalCastVault && window.LocalCastVault.isNodeBurnProtected(node)) || node.isBurn || node.burnMaxDownloads || node.burnExpiresAt) {
+                        consumeBurnNodeOnHost(node.id);
+                    }
                 } catch(e) {
                     await cyberAlert("Failed to decrypt: " + e.message, "DECRYPTION ERROR", true);
                 }
             } else if (node && node.type === 'folder') {
                 try {
                     showToast("Zipping folder: " + node.name + "...");
+                    if (typeof JSZip === 'undefined' && window.LocalCastLazyLoader) {
+                        await window.LocalCastLazyLoader.load('jszip');
+                    }
                     const zip = new JSZip();
+                    const isBurnNode = (n) => (window.LocalCastVault && typeof window.LocalCastVault.isNodeBurnProtected === 'function')
+                        ? window.LocalCastVault.isNodeBurnProtected(n)
+                        : !!(n && (n.isBurn || n.burnMaxDownloads || n.burnExpiresAt));
                     async function addNodeToZip(curNode, curZip) {
                         for (const child of (curNode.children || [])) {
+                            if (isBurnNode(child)) continue; // Exclude burn-protected files from bulk ZIP
                             if (child.type === 'folder') {
                                 const subZip = curZip.folder(child.name);
                                 await addNodeToZip(child, subZip);
@@ -8990,18 +9359,19 @@ function openBatchMoveModal() {
             btn.style.cssText = 'text-align: left; padding: 8px 12px; font-size: 0.82rem; border-color: rgba(255,255,255,0.15); display: flex; align-items: center; gap: 8px; width: 100%; cursor: pointer;';
             btn.innerHTML = `<span style="color: var(--neon-blue);">📁</span> <span style="font-family: var(--font-mono); color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${escapeHtml(f.path)}</span>`;
             
-            btn.addEventListener('click', () => {
+            btn.addEventListener('click', async () => {
                 modal.classList.add('hidden');
                 const targetFolderId = f.node.id;
                 
                 if (isHost) {
                     let moved = 0;
-                    selectedNodes.forEach(id => {
-                        if (id !== targetFolderId && moveNode(id, targetFolderId, false)) moved++;
-                    });
+                    const idsToMove = Array.from(selectedNodes);
+                    for (const id of idsToMove) {
+                        if (id !== targetFolderId && await moveNode(id, targetFolderId, false)) moved++;
+                    }
                     if (moved > 0) {
                         selectedNodes.clear();
-                        saveVFSToDB();
+                        await saveVFSToDB();
                         renderHostExplorer();
                         broadcastTree();
                         updateBatchBar();
@@ -9120,17 +9490,30 @@ if (btnBatchDelete) {
 if (btnBatchDownload) {
     btnBatchDownload.addEventListener('click', async () => {
         if (isHost) {
+            const isBurnNode = (n) => (window.LocalCastVault && typeof window.LocalCastVault.isNodeBurnProtected === 'function')
+                ? window.LocalCastVault.isNodeBurnProtected(n)
+                : !!(n && (n.isBurn || n.burnMaxDownloads || n.burnExpiresAt));
             const filesToZip = [];
+            let skippedBurnCount = 0;
             selectedNodes.forEach(id => {
                 const node = vfs.findNode(id);
                 if (node && node.type === 'file' && (node.fileObj || node.isNative)) {
-                    filesToZip.push(node);
+                    if (isBurnNode(node)) {
+                        skippedBurnCount++;
+                    } else {
+                        filesToZip.push(node);
+                    }
                 }
             });
-            if (filesToZip.length === 0) return showToast("No downloadable files selected.", "warning");
+            if (filesToZip.length === 0) {
+                return showToast(skippedBurnCount > 0 ? "Burn-protected files are excluded from bulk ZIPs. Download them individually." : "No downloadable files selected.", "warning");
+            }
             
-            showToast(`Preparing download for ${filesToZip.length} files...`, "info");
+            showToast(`Preparing download for ${filesToZip.length} file${filesToZip.length === 1 ? '' : 's'}...`, "info");
             try {
+                if (typeof JSZip === 'undefined' && window.LocalCastLazyLoader) {
+                    await window.LocalCastLazyLoader.load('jszip');
+                }
                 const zip = new JSZip();
                 for (const f of filesToZip) {
                     const decryptedObj = await getDecryptedFileObj(f);
@@ -9481,46 +9864,53 @@ async function initLogic() {
         { text: '> [READY] Mesh Active. Zero-Knowledge Handshake Established.', class: 'boot-line success' }
     ];
 
-    const finishBoot = () => {
+    const finishBoot = (instant = false) => {
         if (bootCompleted) return;
         bootCompleted = true;
+        if (window.LocalCastSettings) window.LocalCastSettings.markVisited();
         if (bootElement) {
             bootElement.classList.add('inactive');
-            playCyberChime(1046.5, 'triangle', 0.4); // C6 chime on enter
+            if (!instant) playCyberChime(1046.5, 'triangle', 0.25);
             setTimeout(() => {
                 if (bootElement.parentNode) bootElement.remove();
-            }, 800);
+            }, instant ? 10 : 320);
         }
     };
 
     if (btnSkipBoot) {
-        btnSkipBoot.addEventListener('click', finishBoot);
+        btnSkipBoot.addEventListener('click', () => finishBoot(false));
     }
     window.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') finishBoot();
+        if (!bootCompleted && (e.key === 'Enter' || e.key === ' ' || e.key === 'Escape')) finishBoot(false);
     }, { once: true });
 
-    // Stream telemetry lines dynamically (runs concurrently with app/peer init)
-    if (bootTerminal) {
+    const shouldAnimateBoot = window.LocalCastSettings ? window.LocalCastSettings.shouldShowBootSequence() : true;
+    if (!shouldAnimateBoot) {
+        finishBoot(true);
+    } else if (bootTerminal) {
         (async () => {
             try {
-                for (let i = 0; i < logSteps.length; i++) {
+                const shortSteps = [
+                    { text: '> [LOCAL-CAST] Initializing encrypted P2P WebRTC engine...', class: 'boot-line' },
+                    { text: '> [CRYPTO] ECDH P-256 + AES-GCM-256 + SHA-256 integrity active.', class: 'boot-line accent' },
+                    { text: '> [READY] Direct peer-to-peer workspace online.', class: 'boot-line success' }
+                ];
+                for (let i = 0; i < shortSteps.length; i++) {
                     if (bootCompleted) break;
-                    const step = logSteps[i];
+                    const step = shortSteps[i];
                     const line = document.createElement('div');
                     line.className = step.class;
                     line.textContent = step.text;
                     bootTerminal.appendChild(line);
                     bootTerminal.scrollTop = bootTerminal.scrollHeight;
-                    playCyberChime(350 + i * 110, 'sine', 0.08);
-                    await new Promise(r => setTimeout(r, 260));
+                    await new Promise(r => setTimeout(r, 140));
                 }
-                await new Promise(r => setTimeout(r, 400));
+                await new Promise(r => setTimeout(r, 180));
             } catch(e) {}
-            finishBoot();
+            finishBoot(false);
         })();
     } else {
-        finishBoot();
+        finishBoot(true);
     }
 
     try {
@@ -9529,7 +9919,10 @@ async function initLogic() {
         console.warn("DB init warning:", e);
     }
     
-    // CHECK FOR PENDING MOBILE SHARED FILES
+    // CHECK FOR PENDING MOBILE SHARED FILES (and report if OS Share Target save failed)
+    if (urlParams && urlParams.get('share_error') === '1') {
+        showToast('Shared files could not be saved locally (storage full or blocked). Try uploading manually.', 'warning');
+    }
     try {
         const db = await new Promise((resolve, reject) => {
             const req = indexedDB.open('LocalCastShareDB', 1);
@@ -10593,10 +10986,11 @@ function updatePadPresenceUI() {
             padParticipantsList.innerHTML = onlineUsers.map(u => {
                 const targetFile = nativePadState.files.find(f => f.id === u.activeFileId);
                 const fileLabel = targetFile ? targetFile.name : 'main.txt';
+                const safeUserColor = sanitizeCssColor(u.color || 'var(--neon-blue)');
                 return `
                     <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 0.78rem;">
                         <div style="display: flex; align-items: center; gap: 6px; overflow: hidden;">
-                            <span style="width: 8px; height: 8px; border-radius: 50%; background: ${u.color}; flex-shrink: 0; box-shadow: 0 0 6px ${u.color};"></span>
+                            <span style="width: 8px; height: 8px; border-radius: 50%; background: ${safeUserColor}; flex-shrink: 0; box-shadow: 0 0 6px ${safeUserColor};"></span>
                             <span style="color: #fff; font-weight: 500; text-overflow: ellipsis; overflow: hidden; white-space: nowrap;">${escapeHtml(u.name)}</span>
                         </div>
                         <span style="color: var(--neon-purple); font-size: 0.7rem; font-family: var(--font-mono);">${escapeHtml(fileLabel)}</span>
@@ -10721,7 +11115,7 @@ function renderSpGuestList() {
                 <span style="color: #fff; font-weight: 500; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; font-size: 0.82rem;">${safeAlias}</span>
             </div>
             <label class="switch" style="transform: scale(0.85); margin-right: -4px;">
-                <input type="checkbox" class="sp-peer-toggle" data-peer="${c.peer}" ${isAllowed ? 'checked' : ''}>
+                <input type="checkbox" class="sp-peer-toggle" data-peer="${escapeHtml(c.peer)}" ${isAllowed ? 'checked' : ''}>
                 <span class="slider"></span>
             </label>
         `;
@@ -11258,7 +11652,7 @@ function renderWbGuestList() {
                 <span style="color: #fff; font-weight: 500; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; font-size: 0.82rem;">${safeAlias}</span>
             </div>
             <label class="switch" style="transform: scale(0.85); margin-right: -4px;">
-                <input type="checkbox" class="wb-peer-toggle" data-peer="${c.peer}" ${isAllowed ? 'checked' : ''}>
+                <input type="checkbox" class="wb-peer-toggle" data-peer="${escapeHtml(c.peer)}" ${isAllowed ? 'checked' : ''}>
                 <span class="slider"></span>
             </label>
         `;
@@ -13069,7 +13463,13 @@ async function updatePrivacyInspector() {
 
     if (elRawStats) {
         if (!isConnected) {
-            elRawStats.textContent = `P2P Socket Engine: WebRTC DataChannel (SCTP/DTLS)\nICE Configuration: STUN hole-punching only (stun:stun.l.google.com:19302, stun:stun1.l.google.com:19302)\nTURN Relay Servers: None configured (Zero-Relay Architecture)\nStatus: Ready for peer connection. Connect to or host a session to inspect live hardware socket metrics.`;
+            const netSnap = (window.LocalCastNetwork && typeof window.LocalCastNetwork.getLastSnapshot === 'function')
+                ? window.LocalCastNetwork.getLastSnapshot()
+                : { directOnly: false, turnConfiguredCount: 0 };
+            const turnLine = netSnap.directOnly
+                ? 'Disabled (Direct-Only Privacy Mode enabled)'
+                : (netSnap.turnConfiguredCount > 0 ? `${netSnap.turnConfiguredCount} optional fallback relay(s) configured (direct P2P preferred)` : 'None configured (Direct STUN P2P only)');
+            elRawStats.textContent = `P2P Socket Engine: WebRTC DataChannel (SCTP/DTLS + ECDH P-256 / AES-GCM)\nICE Configuration: Google STUN servers (direct P2P preferred)\nTURN Relay Servers: ${turnLine}\nStatus: Ready for peer connection. Connect to or host a session to inspect live hardware socket metrics.`;
         } else {
             const rawHeader = `[WEBRTC CONNECTION AUDIT]\nConnections: ${activeConns.length} active\nTotal Direct Payload: ${formatByteCount(totalBytesSent + totalBytesRecv)} (Sent: ${formatByteCount(totalBytesSent)}, Recv: ${formatByteCount(totalBytesRecv)})\nTURN Relay Detected: ${turnRelayDetected ? 'YES' : 'NO'}\nExternal Cloud Buffer: 0 Bytes\n\n[CANDIDATE PAIRS]\n`;
             elRawStats.textContent = rawHeader + (rawDebugLines.length > 0 ? rawDebugLines.join('\n') : 'Direct candidate socket negotiation established.');
@@ -13146,66 +13546,121 @@ if (btnCopySafetyHash) {
 
 // --- THEMING ENGINE ---
 const themes = {
+    cyberpunk: {
+        '--bg-dark': '#080D16',
+        '--bg-secondary': '#0E1624',
+        '--bg-card': 'rgba(19, 30, 47, 0.88)',
+        '--bg-card-hover': 'rgba(25, 39, 61, 0.95)',
+        '--bg-surface': 'rgba(14, 22, 36, 0.8)',
+        '--border-card': 'rgba(0, 217, 255, 0.18)',
+        '--border-color': 'rgba(156, 175, 197, 0.14)',
+        '--text-main': '#F1F5F9',
+        '--text-muted': '#9CAFC5',
+        '--neon-blue': '#00D9FF',
+        '--neon-green': '#35E69B',
+        '--neon-purple': '#A78BFA',
+        '--neon-yellow': '#FFB454',
+        '--neon-red': '#FF6178',
+        '--border-glow': 'rgba(0, 217, 255, 0.22)'
+    },
+    light: {
+        '--bg-dark': '#F4F7FB',
+        '--bg-secondary': '#E9EFF7',
+        '--bg-card': 'rgba(255, 255, 255, 0.94)',
+        '--bg-card-hover': 'rgba(241, 245, 249, 0.98)',
+        '--bg-surface': 'rgba(248, 250, 252, 0.96)',
+        '--border-card': 'rgba(2, 132, 199, 0.2)',
+        '--border-color': 'rgba(15, 23, 42, 0.12)',
+        '--text-main': '#0F172A',
+        '--text-muted': '#475569',
+        '--neon-blue': '#0284C7',
+        '--neon-green': '#059669',
+        '--neon-purple': '#7C3AED',
+        '--neon-yellow': '#D97706',
+        '--neon-red': '#DC2626',
+        '--border-glow': 'rgba(2, 132, 199, 0.18)'
+    },
     synthwave: {
         '--bg-dark': '#07090e',
+        '--bg-secondary': '#0E1624',
         '--bg-card': 'rgba(15, 23, 42, 0.72)',
         '--bg-card-hover': 'rgba(30, 41, 59, 0.85)',
+        '--bg-surface': 'rgba(10, 13, 22, 0.6)',
         '--border-card': 'rgba(57, 255, 20, 0.16)',
+        '--border-color': 'rgba(255, 255, 255, 0.08)',
         '--text-main': '#f8fafc',
         '--text-muted': '#94a3b8',
         '--neon-blue': '#00f0ff',
         '--neon-green': '#39ff14',
+        '--neon-purple': '#b026ff',
+        '--neon-yellow': '#fcee0a',
         '--neon-red': '#ff0055',
         '--border-glow': 'rgba(0, 240, 255, 0.2)'
     },
     matrix: {
         '--bg-dark': '#000000',
+        '--bg-secondary': '#001000',
         '--bg-card': 'rgba(0, 17, 0, 0.78)',
         '--bg-card-hover': 'rgba(0, 34, 0, 0.88)',
+        '--bg-surface': 'rgba(0, 14, 0, 0.7)',
         '--border-card': 'rgba(57, 255, 20, 0.25)',
+        '--border-color': 'rgba(57, 255, 20, 0.16)',
         '--text-main': '#39ff14',
         '--text-muted': '#1b8a06',
         '--neon-blue': '#39ff14',
         '--neon-green': '#39ff14',
+        '--neon-purple': '#39ff14',
+        '--neon-yellow': '#a3ff12',
         '--neon-red': '#ff0055',
         '--border-glow': 'rgba(57, 255, 20, 0.2)'
     },
     nightcity: {
         '--bg-dark': '#0f0f1a',
+        '--bg-secondary': '#181024',
         '--bg-card': 'rgba(26, 11, 28, 0.78)',
         '--bg-card-hover': 'rgba(42, 17, 44, 0.88)',
+        '--bg-surface': 'rgba(20, 9, 24, 0.7)',
         '--border-card': 'rgba(252, 226, 5, 0.22)',
+        '--border-color': 'rgba(255, 255, 255, 0.1)',
         '--text-main': '#e2e8f0',
         '--text-muted': '#94a3b8',
-        '--neon-blue': '#fce205', // Yellow
+        '--neon-blue': '#fce205',
         '--neon-green': '#00f0ff',
-        '--neon-red': '#ff00ff', // Pink
+        '--neon-purple': '#c084fc',
+        '--neon-yellow': '#fce205',
+        '--neon-red': '#ff00ff',
         '--border-glow': 'rgba(255, 0, 255, 0.2)'
     },
     bloodmoon: {
         '--bg-dark': '#050000',
+        '--bg-secondary': '#140000',
         '--bg-card': 'rgba(26, 0, 0, 0.78)',
         '--bg-card-hover': 'rgba(51, 0, 0, 0.88)',
+        '--bg-surface': 'rgba(20, 0, 0, 0.7)',
         '--border-card': 'rgba(255, 0, 60, 0.25)',
+        '--border-color': 'rgba(255, 0, 60, 0.16)',
         '--text-main': '#ffcccc',
         '--text-muted': '#cc6666',
         '--neon-blue': '#ff003c',
         '--neon-green': '#ff003c',
+        '--neon-purple': '#ff5c8a',
+        '--neon-yellow': '#ff9e00',
         '--neon-red': '#ff003c',
         '--border-glow': 'rgba(255, 0, 60, 0.2)'
     }
 };
 
 function applyTheme(themeName) {
-    const theme = themes[themeName];
-    if (!theme) return;
+    const theme = themes[themeName] || themes.cyberpunk;
+    const resolved = themes[themeName] ? themeName : 'cyberpunk';
     for (const [key, value] of Object.entries(theme)) {
         document.documentElement.style.setProperty(key, value);
     }
-    localStorage.setItem('localcast_theme', themeName);
+    document.body.classList.toggle('theme-light', resolved === 'light');
+    localStorage.setItem('localcast_theme', resolved);
 }
 
-const savedTheme = localStorage.getItem('localcast_theme') || 'synthwave';
+const savedTheme = localStorage.getItem('localcast_theme') || 'cyberpunk';
 applyTheme(savedTheme);
 
 const btnThemeToggle = document.getElementById('btn-theme-toggle');
@@ -14716,7 +15171,16 @@ function renderPong() {
 // ----------------------------------------------------
 // CHESS LOGIC
 // ----------------------------------------------------
-function startChess() {
+async function startChess() {
+    if (typeof Chess === 'undefined' && window.LocalCastLazyLoader) {
+        if (arcadeStatus) arcadeStatus.innerText = 'Loading Chess engine...';
+        try {
+            await window.LocalCastLazyLoader.load('chess');
+        } catch (err) {
+            if (arcadeStatus) arcadeStatus.innerText = 'Chess engine failed to load (offline or blocked).';
+            return;
+        }
+    }
     if (typeof Chess === 'undefined') {
         arcadeStatus.innerText = 'Chess library not loaded!';
         return;
@@ -15291,6 +15755,7 @@ async function saveChunkToCache(fileId, chunkIndex, chunkData, meta = {}) {
             size: meta.size || 0,
             totalChunks: meta.totalChunks || 1,
             receivedIndices: [],
+            sha256: meta.sha256 || null,
             isEncrypted: meta.isEncrypted || false,
             salt: meta.salt || null,
             iv: meta.iv || null,
@@ -15540,6 +16005,10 @@ async function handleHostSwarmChunkRequest(conn, fileId, chunkIndex) {
         const slice = blob.slice(start, end);
         const arrayBuffer = await slice.arrayBuffer();
 
+        if (!node.sha256 && chunkIndex === 0 && typeof computeSha256Hex === 'function') {
+            try { node.sha256 = await computeSha256Hex(blob); } catch (e) {}
+        }
+
         if (conn && conn.open) {
             const encryptedChunk = await encryptE2EEWhenReady(conn.peer, arrayBuffer);
             if (!encryptedChunk) return;
@@ -15549,6 +16018,7 @@ async function handleHostSwarmChunkRequest(conn, fileId, chunkIndex) {
                 chunkIndex: chunkIndex,
                 chunk: encryptedChunk.data,
                 iv: encryptedChunk.iv,
+                sha256: chunkIndex === 0 ? (node.sha256 || null) : undefined,
                 e2ee: true
             });
             // Count a streamed file once per channel for burn acknowledgement.
@@ -15564,19 +16034,25 @@ async function handleHostSwarmChunkRequest(conn, fileId, chunkIndex) {
     }
 }
 
-// In-memory LRU RAM Seeder Cache for completed guest downloads & streams (capped at ~150MB)
+// In-memory LRU RAM Seeder Cache for completed guest downloads & streams (configurable limit)
 const seededSwarmFiles = new Map();
-const MAX_SEEDED_SWARM_BYTES = 150 * 1024 * 1024;
+function getMaxSeededSwarmBytes() {
+    if (window.LocalCastSettings && typeof window.LocalCastSettings.getMaxSeederBytes === 'function') {
+        return window.LocalCastSettings.getMaxSeederBytes();
+    }
+    return 150 * 1024 * 1024;
+}
 
 function cacheSeededSwarmFile(fileId, blob, meta = {}) {
     if (!fileId || !blob) return;
-    if (blob.size > MAX_SEEDED_SWARM_BYTES) return;
+    const maxBytes = getMaxSeededSwarmBytes();
+    if (blob.size > maxBytes) return;
     if (seededSwarmFiles.has(fileId)) {
         seededSwarmFiles.delete(fileId);
     }
     let currentBytes = 0;
     seededSwarmFiles.forEach(entry => { currentBytes += (entry.size || 0); });
-    while (currentBytes + blob.size > MAX_SEEDED_SWARM_BYTES && seededSwarmFiles.size > 0) {
+    while (currentBytes + blob.size > maxBytes && seededSwarmFiles.size > 0) {
         const oldestKey = seededSwarmFiles.keys().next().value;
         const removed = seededSwarmFiles.get(oldestKey);
         currentBytes -= (removed ? removed.size : 0);
@@ -15590,6 +16066,7 @@ function cacheSeededSwarmFile(fileId, blob, meta = {}) {
         mime: meta.mime || blob.type || 'application/octet-stream',
         size: blob.size,
         totalChunks,
+        sha256: meta.sha256 || null,
         timestamp: Date.now()
     });
     if (!localFileBitfields.has(fileId)) {
@@ -15742,7 +16219,7 @@ async function handleGuestSwarmChunkRequest(conn, fileId, chunkIndex, requesterP
     }
 }
 
-function handleIncomingSwarmChunk(fileId, chunkIndex, chunkData, fromPeerId) {
+function handleIncomingSwarmChunk(fileId, chunkIndex, chunkData, fromPeerId, extraMeta = null) {
     const now = Date.now();
     if (window.triggerCyberspaceBeam && (!window._lastSwarmChunkBeamTime || now - window._lastSwarmChunkBeamTime > 250)) {
         window._lastSwarmChunkBeamTime = now;
@@ -15751,349 +16228,14 @@ function handleIncomingSwarmChunk(fileId, chunkIndex, chunkData, fromPeerId) {
         window.triggerCyberspaceBeam(from, to, '#fcee0a');
     }
     if (activeSwarmDownloads.has(fileId)) {
-        activeSwarmDownloads.get(fileId).receiveChunk(chunkIndex, chunkData, fromPeerId);
+        activeSwarmDownloads.get(fileId).receiveChunk(chunkIndex, chunkData, fromPeerId, extraMeta);
     }
     if (activeMediaStreamDownloader && activeMediaStreamDownloader.fileId === fileId) {
-        activeMediaStreamDownloader.receiveChunk(chunkIndex, chunkData, fromPeerId);
-    }
-    if (incomingTransfers[fileId]) {
-        const transfer = incomingTransfers[fileId];
-        if (!transfer.chunks[chunkIndex]) {
-            transfer.chunks[chunkIndex] = chunkData;
-            transfer.received++;
-            updateTransferProgress(fileId, chunkData.byteLength, transfer.size);
-            saveChunkToCache(fileId, chunkIndex, chunkData, transfer);
-            broadcastSwarmHave(fileId, chunkIndex, transfer.total);
-            if (transfer.received === transfer.total) {
-                finishTransfer(fileId);
-                const blob = new Blob(transfer.chunks, { type: transfer.mime });
-                cacheSeededSwarmFile(fileId, blob, { name: transfer.name, mime: transfer.mime, totalChunks: transfer.total });
-                triggerDownload(blob, transfer.name, transfer.mime, fileId);
-                delete incomingTransfers[fileId];
-            }
-        }
+        activeMediaStreamDownloader.receiveChunk(chunkIndex, chunkData, fromPeerId, extraMeta);
     }
 }
 
-class SwarmDownloader {
-    constructor({ fileId, fileName, fileMime, fileSize, totalChunks, isSequential = false, onChunk, onProgress, onComplete, onError }) {
-        this.fileId = fileId;
-        this.fileName = fileName;
-        this.fileMime = fileMime;
-        this.fileSize = (typeof fileSize === 'number' && !isNaN(fileSize)) ? fileSize : (totalChunks * CHUNK_SIZE);
-        this.totalChunks = totalChunks;
-        this.isSequential = isSequential;
-        this.onChunk = onChunk;
-        this.onProgress = onProgress;
-        this.onComplete = onComplete;
-        this.onError = onError;
-
-        this.chunks = new Array(totalChunks);
-        this.completedIndices = new Set();
-        this.inFlight = new Map(); // chunkIndex -> { conn, peerKey, time }
-        this.pendingQueue = [];
-        this.aborted = false;
-        this.isDone = false;
-        this.pumpInterval = null;
-        this.maxConcurrent = 12;
-        this.peerStats = new Map(); // peerId -> chunkCount
-        this.meshChunksCount = 0;
-        this.hostChunksCount = 0;
-        // Protected files must not be pulled from a direct guest peer; the host
-        // relay re-checks both endpoints against the live tree.
-        this.allowDirectPeers = isGuestSwarmFileSafeForDirectPeers(fileId);
-    }
-
-    async start() {
-        // Check if already in local RAM seeder cache
-        if (seededSwarmFiles.has(this.fileId)) {
-            const seeded = seededSwarmFiles.get(this.fileId);
-            if (seeded && seeded.blob) {
-                for (let i = 0; i < this.totalChunks; i++) {
-                    if (this.aborted || this.isDone) return;
-                    const start = i * CHUNK_SIZE;
-                    const end = Math.min(start + CHUNK_SIZE, seeded.blob.size);
-                    const buf = await seeded.blob.slice(start, end).arrayBuffer();
-                    if (this.aborted || this.isDone) return;
-                    this.chunks[i] = buf;
-                    this.completedIndices.add(i);
-                    if (this.onChunk) this.onChunk(i, buf, 'local-cache');
-                }
-                if (!this.aborted && !this.isDone) this.finish();
-                return;
-            }
-        }
-
-        try {
-            const cachedMeta = await getCachedTransferMeta(this.fileId);
-            if (this.aborted || this.isDone) return;
-            if (cachedMeta && cachedMeta.receivedIndices && cachedMeta.receivedIndices.length > 0) {
-                for (const idx of cachedMeta.receivedIndices) {
-                    if (this.aborted || this.isDone) return;
-                    if (idx >= 0 && idx < this.totalChunks) {
-                        const chunkData = await getCachedChunk(this.fileId, idx);
-                        if (this.aborted || this.isDone) return;
-                        if (chunkData) {
-                            this.chunks[idx] = chunkData;
-                            this.completedIndices.add(idx);
-                            if (this.onChunk) this.onChunk(idx, chunkData, 'cache');
-                        }
-                    }
-                }
-                if (this.completedIndices.size > 0 && this.completedIndices.size < this.totalChunks) {
-                    showToast(`⚡ Resumed "${this.fileName}" (${this.completedIndices.size}/${this.totalChunks} chunks from cache)`);
-                }
-            }
-        } catch (e) {
-            console.warn("Resumable cache check error:", e);
-        }
-
-        if (this.completedIndices.size === this.totalChunks) {
-            this.finish();
-            return;
-        }
-
-        const missing = [];
-        for (let i = 0; i < this.totalChunks; i++) {
-            if (!this.completedIndices.has(i)) {
-                missing.push(i);
-            }
-        }
-
-        if (this.isSequential) {
-            this.pendingQueue = missing.sort((a, b) => a - b);
-        } else {
-            this.pendingQueue = missing;
-        }
-
-        this.pump();
-        this.pumpInterval = setInterval(() => {
-            if (this.aborted || this.isDone) {
-                if (this.pumpInterval) clearInterval(this.pumpInterval);
-                return;
-            }
-            this.checkTimeouts();
-            this.pump();
-        }, 120);
-    }
-
-    getEligibleConnections(chunkIndex) {
-        const eligible = [];
-        const directPeersAdded = new Set();
-
-        // 1. Direct WebRTC mesh peers that have this chunk. Protected files never
-        // use direct peers; their chunks must come from the authorized host path.
-        if (this.allowDirectPeers) {
-            swarmConnections.forEach(conn => {
-                if (conn.open) {
-                    const bitfield = swarmBitfields.get(`${conn.peer}:${this.fileId}`);
-                    if (bitfield && bitfield.has(chunkIndex)) {
-                        eligible.push({ conn, peerKey: conn.peer, isHost: false, viaRelay: false });
-                        directPeersAdded.add(conn.peer);
-                    }
-                }
-            });
-        }
-
-        // 2. Mesh peers known via swarmBitfields (relayed via Host if direct connection not yet open)
-        if (!isHost && hostConnection && hostConnection.open) {
-            swarmBitfields.forEach((bitfield, key) => {
-                if (key.endsWith(`:${this.fileId}`) && bitfield.has(chunkIndex)) {
-                    const peerId = key.slice(0, key.indexOf(':'));
-                    if (peerId && peerId !== (peer && peer.id) && peerId !== hostConnection.peer && !directPeersAdded.has(peerId)) {
-                        eligible.push({ conn: hostConnection, peerKey: peerId, isHost: false, viaRelay: true, targetPeer: peerId });
-                    }
-                }
-            });
-
-            // 3. Host source
-            eligible.push({ conn: hostConnection, peerKey: 'host', isHost: true, viaRelay: false });
-        }
-
-        return eligible;
-    }
-
-    pump() {
-        if (this.aborted || this.isDone) return;
-
-        if (this.completedIndices.size >= this.totalChunks) {
-            this.finish();
-            return;
-        }
-
-        while (this.inFlight.size < this.maxConcurrent && this.pendingQueue.length > 0) {
-            const chunkIndex = this.pendingQueue.shift();
-            const eligible = this.getEligibleConnections(chunkIndex);
-
-            if (eligible.length === 0) {
-                if (!isHost && hostConnection && hostConnection.open) {
-                    eligible.push({ conn: hostConnection, peerKey: 'host', isHost: true, viaRelay: false });
-                } else {
-                    this.pendingQueue.push(chunkIndex);
-                    break;
-                }
-            }
-
-            // Load-balance across all available sources, slightly preferring mesh peers to offload Host
-            let bestPeer = eligible[0];
-            let bestScore = Infinity;
-            for (const item of eligible) {
-                let load = 0;
-                for (const inflight of this.inFlight.values()) {
-                    if (inflight.peerKey === item.peerKey) load++;
-                }
-                // Give direct mesh peers a slight priority bonus (-0.35) so chunks stitch across all peers
-                const score = load + (item.isHost ? 0.35 : (item.viaRelay ? 0.15 : 0));
-                if (score < bestScore) {
-                    bestScore = score;
-                    bestPeer = item;
-                }
-            }
-
-            try {
-                if (bestPeer.viaRelay && bestPeer.targetPeer) {
-                    bestPeer.conn.send({
-                        type: 'SWARM_RELAY_REQUEST',
-                        targetPeer: bestPeer.targetPeer,
-                        fileId: this.fileId,
-                        chunkIndex: chunkIndex
-                    });
-                } else {
-                    bestPeer.conn.send({
-                        type: 'SWARM_REQUEST_CHUNK',
-                        fileId: this.fileId,
-                        chunkIndex: chunkIndex
-                    });
-                }
-                this.inFlight.set(chunkIndex, { conn: bestPeer.conn, peerKey: bestPeer.peerKey, time: Date.now() });
-            } catch (err) {
-                console.warn(`Failed to request chunk ${chunkIndex}:`, err);
-                this.pendingQueue.push(chunkIndex);
-                break;
-            }
-        }
-    }
-
-    checkTimeouts() {
-        const now = Date.now();
-        const TIMEOUT_MS = 3000;
-        for (const [idx, item] of this.inFlight.entries()) {
-            if (now - item.time > TIMEOUT_MS) {
-                this.inFlight.delete(idx);
-                if (!this.completedIndices.has(idx) && !this.pendingQueue.includes(idx)) {
-                    this.pendingQueue.unshift(idx);
-                }
-            }
-        }
-    }
-
-    getSwarmTelemetryLabel() {
-        const total = Math.max(1, this.hostChunksCount + this.meshChunksCount);
-        const meshPct = Math.round((this.meshChunksCount / total) * 100);
-        const sourcesCount = Math.max(1, this.peerStats.size);
-        if (this.meshChunksCount > 0) {
-            return `${sourcesCount} SOURCES • ${meshPct}% MESH P2P`;
-        }
-        return `${sourcesCount} SOURCE (DIRECT HOST)`;
-    }
-
-    receiveChunk(chunkIndex, chunkData, fromPeerId) {
-        if (this.aborted || this.isDone || chunkIndex < 0 || chunkIndex >= this.totalChunks || this.completedIndices.has(chunkIndex)) return;
-        this.inFlight.delete(chunkIndex);
-        this.chunks[chunkIndex] = chunkData;
-        this.completedIndices.add(chunkIndex);
-
-        const sourceKey = (!fromPeerId || (hostConnection && fromPeerId === hostConnection.peer)) ? 'host' : fromPeerId;
-        this.peerStats.set(sourceKey, (this.peerStats.get(sourceKey) || 0) + 1);
-        if (sourceKey === 'host') {
-            this.hostChunksCount++;
-        } else {
-            this.meshChunksCount++;
-        }
-
-        if (!localFileBitfields.has(this.fileId)) localFileBitfields.set(this.fileId, new Set());
-        localFileBitfields.get(this.fileId).add(chunkIndex);
-
-        saveChunkToCache(this.fileId, chunkIndex, chunkData, {
-            name: this.fileName,
-            mime: this.fileMime,
-            size: this.fileSize,
-            totalChunks: this.totalChunks
-        });
-
-        broadcastSwarmHave(this.fileId, chunkIndex, this.totalChunks);
-
-        if (this.onChunk) {
-            try { this.onChunk(chunkIndex, chunkData, sourceKey); } catch (e) { console.warn("onChunk error:", e); }
-        }
-        if (this.onProgress) {
-            try { this.onProgress(this.completedIndices.size, this.totalChunks); } catch (e) { console.warn("onProgress error:", e); }
-        }
-
-        if (this.completedIndices.size >= this.totalChunks) {
-            this.finish();
-        } else {
-            this.pump();
-        }
-    }
-
-    async finish() {
-        if (this.isDone) return;
-        this.isDone = true;
-        if (this.pumpInterval) {
-            clearInterval(this.pumpInterval);
-            this.pumpInterval = null;
-        }
-
-        let fullBlob = null;
-        try {
-            const blobParts = [];
-            for (let i = 0; i < this.totalChunks; i++) {
-                if (this.chunks[i]) {
-                    blobParts.push(this.chunks[i]);
-                } else {
-                    const ch = await getCachedChunk(this.fileId, i);
-                    if (ch) blobParts.push(ch);
-                    else throw new Error(`Missing chunk ${i}`);
-                }
-            }
-            fullBlob = new Blob(blobParts, { type: this.fileMime });
-        } catch (e) {
-            console.error("Assembly error, attempting cache assembly:", e);
-            const fromCache = await assembleFileFromCache(this.fileId);
-            if (fromCache) fullBlob = fromCache.blob;
-        }
-
-        if (this.aborted) return;
-        if (fullBlob) {
-            // Keep in RAM Seeder Cache so this guest seeds chunks to subsequent peers!
-            if (isGuestSwarmFileSafeForDirectPeers(this.fileId)) {
-                cacheSeededSwarmFile(this.fileId, fullBlob, {
-                    name: this.fileName,
-                    mime: this.fileMime,
-                    size: this.fileSize,
-                    totalChunks: this.totalChunks
-                });
-            }
-            if (this.onComplete && !this.aborted) {
-                try { this.onComplete(fullBlob); } catch(e) { console.error("onComplete error:", e); }
-            }
-        } else if (this.onError && !this.aborted) {
-            this.onError("Failed to assemble complete file blob");
-        }
-    }
-
-    abort() {
-        this.aborted = true;
-        this.isDone = true;
-        if (this.pumpInterval) {
-            clearInterval(this.pumpInterval);
-            this.pumpInterval = null;
-        }
-        this.inFlight.clear();
-        this.pendingQueue = [];
-    }
-}
+// SwarmDownloader class is provided by js/swarm.js (VerifiedSwarmDownloader -> window.SwarmDownloader)
 
 function startSwarmDownload(fileId) {
     const node = findClientNode(clientVFS, fileId);
@@ -16102,30 +16244,42 @@ function startSwarmDownload(fileId) {
         try { activeSwarmDownloads.get(fileId).abort(); } catch (e) {}
         activeSwarmDownloads.delete(fileId);
     }
-    const totalChunks = Math.max(1, Math.ceil(node.size / CHUNK_SIZE));
-    createTransferItem(fileId, node.name, 'download', { isSwarm: true, totalChunks, totalSize: node.size });
+    const fileSize = (typeof node.size === 'number' && !isNaN(node.size) && node.size >= 0) ? node.size : 0;
+    const totalChunks = fileSize === 0 ? 1 : Math.max(1, Math.ceil(fileSize / CHUNK_SIZE));
+    createTransferItem(fileId, node.name, 'download', { isSwarm: true, totalChunks, totalSize: fileSize, initialState: 'connecting' });
 
     const downloader = new SwarmDownloader({
         fileId,
         fileName: node.name,
         fileMime: node.mime,
-        fileSize: node.size,
+        fileSize,
         totalChunks,
+        expectedSha256: node.sha256 || null,
+        isEncrypted: !!node.isEncrypted,
         isSequential: false,
+        onStateChange: (state, detail) => {
+            if (window.LocalCastTransfers) {
+                window.LocalCastTransfers.updateTransferState(fileId, state, detail);
+            }
+            const previewPct = document.getElementById('preview-progress-text');
+            if (previewPct && state === 'verifying') {
+                previewPct.textContent = 'Verifying SHA-256...';
+            }
+        },
         onChunk: (index, chunk) => {
             const pct = Math.floor((downloader.completedIndices.size / totalChunks) * 100);
             const previewPct = document.getElementById('preview-progress-text');
             if (previewPct) {
                 previewPct.textContent = `${pct}% (${downloader.getSwarmTelemetryLabel()})`;
             }
-            updateTransferProgress(fileId, chunk.byteLength, node.size, index);
+            updateTransferProgress(fileId, chunk ? (chunk.byteLength || chunk.size || 0) : 0, fileSize, index);
         },
-        onComplete: async (blob) => {
-            finishTransfer(fileId);
+        onComplete: async (blob, verifyInfo = {}) => {
             if (downloader.meshChunksCount > 0) {
-                showToast(`⚡ Multi-Peer Swarm stitched ${downloader.meshChunksCount}/${totalChunks} chunks from mesh peers!`, 'success');
+                showToast(`⚡ Multi-Peer Swarm stitched ${downloader.meshChunksCount}/${totalChunks} verified chunks from mesh peers!`, 'success');
             }
             if (node.isEncrypted) {
+                // CRITICAL FIX (Issue 2): NEVER call finishTransfer() before decryption succeeds!
                 let pass = typeof clientUnlockedVaults[fileId] === 'string' ? clientUnlockedVaults[fileId] : null;
                 if (!pass) {
                     let cur = node.parent || clientCurrentDir;
@@ -16137,32 +16291,61 @@ function startSwarmDownload(fileId) {
                         cur = cur.parent;
                     }
                 }
-                if (!pass) {
-                    pass = await cyberPrompt(`Enter password to decrypt "${node.name}":`, "", "VAULT DECRYPTION");
-                }
-                if (pass) {
-                    try {
-                        const buffer = await blob.arrayBuffer();
-                        const decryptedBuffer = await decryptFile(buffer, pass, node.salt, node.iv);
-                        const decryptedBlob = new Blob([decryptedBuffer], { type: node.mime });
+                await decryptVerifiedBlobWithRetry({
+                    fileId,
+                    fileName: node.name,
+                    fileMime: node.mime,
+                    encryptedBlob: blob,
+                    salt: node.salt,
+                    iv: node.iv,
+                    cachedPassword: pass,
+                    sha256: verifyInfo.sha256 || null,
+                    totalChunks,
+                    onDecrypted: async (decryptedBlob) => {
                         triggerDownload(decryptedBlob, node.name, node.mime, fileId);
-                    } catch (e) {
-                        cyberAlert("Decryption failed: " + e.message, "DECRYPTION ERROR", true);
+                        finishTransfer(fileId, {
+                            verified: true,
+                            sha256: verifyInfo.sha256 || null,
+                            encrypted: true,
+                            size: decryptedBlob.size
+                        });
+                        if (typeof clearCachedTransfer === 'function') {
+                            clearCachedTransfer(fileId, totalChunks);
+                        }
+                        if (typeof renderClientExplorer === 'function') {
+                            renderClientExplorer();
+                        }
+                    },
+                    onCancel: () => {
+                        if (typeof clearCachedTransfer === 'function') {
+                            clearCachedTransfer(fileId, totalChunks);
+                        }
                     }
-                }
+                });
+                activeSwarmDownloads.delete(fileId);
             } else {
                 triggerDownload(blob, node.name, node.mime, fileId);
+                finishTransfer(fileId, {
+                    verified: true,
+                    sha256: verifyInfo.sha256 || null,
+                    size: blob.size
+                });
+                if (typeof clearCachedTransfer === 'function') {
+                    clearCachedTransfer(fileId, totalChunks);
+                }
+                if (typeof renderClientExplorer === 'function') {
+                    renderClientExplorer();
+                }
+                activeSwarmDownloads.delete(fileId);
             }
-            if (typeof clearCachedTransfer === 'function') {
-                clearCachedTransfer(fileId, totalChunks);
-            }
-            if (typeof renderClientExplorer === 'function') {
-                renderClientExplorer();
-            }
-            activeSwarmDownloads.delete(fileId);
         },
         onError: (err) => {
-            failTransfer(fileId, 'SWARM_FAILED');
+            const msg = String(err || 'SWARM_FAILED');
+            failTransfer(fileId, msg);
+            showToast(`Transfer failed for "${node.name}": ${msg}`, 'error');
+            activeSwarmDownloads.delete(fileId);
+        },
+        onCancel: () => {
             activeSwarmDownloads.delete(fileId);
         }
     });
@@ -16675,54 +16858,167 @@ function runJavaScriptInWorker(code, timeoutMs = 5000) {
     });
 }
 
-async function ensurePyodideLoaded(onStatus) {
-    if (pyodideInstance) return pyodideInstance;
-    if (pyodideLoadingPromise) return pyodideLoadingPromise;
+// Isolated Python 3 WASM Sandbox (Opaque-origin iframe + Web Worker + 5s timeout)
+// Never runs Pyodide in the host window, preventing DOM/storage leaks and UI hangs.
+let activePythonSandbox = null;
 
-    pyodideLoadingPromise = (async () => {
-        if (onStatus) onStatus('Booting Python 3 WebAssembly runtime (Pyodide)...');
-        if (typeof window.loadPyodide !== 'function') {
-            await new Promise((resolve, reject) => {
-                const script = document.createElement('script');
-                script.src = 'https://cdn.jsdelivr.net/pyodide/v0.25.0/full/pyodide.js';
-                script.onload = resolve;
-                script.onerror = () => reject(new Error('Failed to load Pyodide WASM from CDN. Check internet connection.'));
-                document.head.appendChild(script);
+function runPythonInWasm(code, onStatus, timeoutMs = 5000, loadTimeoutMs = 30000) {
+    return new Promise((resolve) => {
+        if (activePythonSandbox) {
+            try { activePythonSandbox.cleanup(true); } catch (e) {}
+            activePythonSandbox = null;
+        }
+        const startTime = performance.now();
+        const logs = [];
+        const MAX_PY_LOGS = 400;
+        let logTruncated = false;
+        let settled = false;
+        const runToken = 'py_' + Math.random().toString(36).slice(2) + '_' + Date.now();
+
+        if (onStatus) onStatus('Booting isolated Python 3 WebAssembly sandbox (Pyodide)...');
+
+        const iframe = document.createElement('iframe');
+        iframe.setAttribute('sandbox', 'allow-scripts');
+        iframe.style.cssText = 'position:fixed;width:0;height:0;border:0;visibility:hidden;pointer-events:none;';
+
+        const pyodideBase = 'https://cdn.jsdelivr.net/pyodide/v0.25.0/full/';
+        const innerScript = `
+            const TOKEN = ${JSON.stringify(runToken)};
+            const PY_BASE = ${JSON.stringify(pyodideBase)};
+            const postOut = (payload) => {
+                try { window.parent.postMessage(Object.assign({ token: TOKEN }, payload), '*'); } catch (e) {}
+            };
+            let activeWorker = null;
+            let workerUrl = null;
+            const cleanupInner = () => {
+                if (activeWorker) { try { activeWorker.terminate(); } catch (e) {} activeWorker = null; }
+                if (workerUrl) { try { URL.revokeObjectURL(workerUrl); } catch (e) {} workerUrl = null; }
+            };
+            window.addEventListener('message', (e) => {
+                const data = e.data;
+                if (!data || data.token !== TOKEN) return;
+                if (data.type === 'terminate') { cleanupInner(); return; }
+                if (data.type !== 'run') return;
+
+                try {
+                    const workerSrc = \`
+                        const PY_BASE = \${JSON.stringify(PY_BASE)};
+                        let pyodide = null;
+                        self.onmessage = async (ev) => {
+                            try {
+                                importScripts(PY_BASE + 'pyodide.js');
+                                pyodide = await loadPyodide({ indexURL: PY_BASE });
+                                pyodide.setStdout({ batched: (s) => self.postMessage({ type: 'log', level: 'log', text: String(s) }) });
+                                pyodide.setStderr({ batched: (s) => self.postMessage({ type: 'log', level: 'error', text: String(s) }) });
+                                self.postMessage({ type: 'loaded' });
+                                const result = await pyodide.runPythonAsync(ev.data.code);
+                                if (result !== undefined && result !== null) {
+                                    self.postMessage({ type: 'log', level: 'log', text: '↵ Return: ' + String(result) });
+                                }
+                                self.postMessage({ type: 'done' });
+                            } catch (err) {
+                                self.postMessage({ type: 'log', level: 'error', text: (err && err.message) ? err.message : String(err) });
+                                self.postMessage({ type: 'done' });
+                            }
+                        };
+                    \`;
+                    const blob = new Blob([workerSrc], { type: 'application/javascript' });
+                    workerUrl = URL.createObjectURL(blob);
+                    activeWorker = new Worker(workerUrl);
+                    activeWorker.onmessage = (wev) => {
+                        const msg = wev.data;
+                        if (!msg) return;
+                        if (msg.type === 'loaded') {
+                            postOut({ type: 'loaded' });
+                        } else if (msg.type === 'log') {
+                            postOut({ type: 'log', level: msg.level, text: msg.text });
+                        } else if (msg.type === 'done') {
+                            cleanupInner();
+                            postOut({ type: 'done' });
+                        }
+                    };
+                    activeWorker.onerror = (werr) => {
+                        cleanupInner();
+                        postOut({ type: 'log', level: 'error', text: 'Failed to load Python runtime: ' + ((werr && werr.message) || 'Worker error') });
+                        postOut({ type: 'done' });
+                    };
+                    activeWorker.postMessage({ code: data.code });
+                } catch (err) {
+                    cleanupInner();
+                    postOut({ type: 'log', level: 'error', text: 'Failed to load Python runtime: ' + (err && err.message ? err.message : String(err)) });
+                    postOut({ type: 'done' });
+                }
             });
-        }
-        pyodideInstance = await window.loadPyodide({
-            indexURL: 'https://cdn.jsdelivr.net/pyodide/v0.25.0/full/'
-        });
-        return pyodideInstance;
-    })();
+            postOut({ type: 'ready' });
+        `;
 
-    try {
-        return await pyodideLoadingPromise;
-    } catch (err) {
-        pyodideLoadingPromise = null;
-        throw err;
-    }
-}
+        iframe.srcdoc = '<!DOCTYPE html><html><head><meta charset="utf-8">' +
+            '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\' \'unsafe-eval\' \'wasm-unsafe-eval\' blob: https://cdn.jsdelivr.net; worker-src blob:; connect-src https://cdn.jsdelivr.net;">' +
+            '</head><body><script>' + innerScript.replace(/<\/script/gi, '<\\/script') + '<' + '/script></body></html>';
 
-async function runPythonInWasm(code, onStatus) {
-    const startTime = performance.now();
-    const logs = [];
-    try {
-        const pyodide = await ensurePyodideLoaded(onStatus);
-        pyodide.setStdout({
-            batched: (str) => logs.push({ level: 'log', text: str })
-        });
-        pyodide.setStderr({
-            batched: (str) => logs.push({ level: 'error', text: str })
-        });
-        const result = await pyodide.runPythonAsync(code);
-        if (result !== undefined && result !== null) {
-            logs.push({ level: 'log', text: `↵ Return: ${String(result)}` });
-        }
-    } catch (err) {
-        logs.push({ level: 'error', text: err.message || String(err) });
-    }
-    return { logs, execMs: Math.round(performance.now() - startTime) };
+        let execWatchdog = null;
+        let loadWatchdog = null;
+
+        const runner = {
+            cleanup(superseded = false) {
+                if (settled) return;
+                settled = true;
+                if (execWatchdog) { clearTimeout(execWatchdog); execWatchdog = null; }
+                if (loadWatchdog) { clearTimeout(loadWatchdog); loadWatchdog = null; }
+                window.removeEventListener('message', onMessage);
+                try {
+                    if (iframe.contentWindow) {
+                        iframe.contentWindow.postMessage({ type: 'terminate', token: runToken }, '*');
+                    }
+                } catch (e) {}
+                if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+                if (activePythonSandbox === runner) activePythonSandbox = null;
+                if (superseded) {
+                    resolve({ logs: [{ level: 'warn', text: 'Execution superseded by new run.' }], execMs: 0 });
+                } else {
+                    resolve({ logs, execMs: Math.round(performance.now() - startTime) });
+                }
+            }
+        };
+
+        const onMessage = (e) => {
+            if (e.source !== iframe.contentWindow || !e.data || e.data.token !== runToken) return;
+            const msg = e.data;
+            if (msg.type === 'ready') {
+                try {
+                    iframe.contentWindow.postMessage({ type: 'run', token: runToken, code }, '*');
+                } catch (err) {
+                    logs.push({ level: 'error', text: 'Failed to load Python runtime: ' + err.message });
+                    runner.cleanup(false);
+                }
+            } else if (msg.type === 'loaded') {
+                if (loadWatchdog) { clearTimeout(loadWatchdog); loadWatchdog = null; }
+                // Start the 5s execution timeout strictly AFTER Pyodide finishes loading!
+                execWatchdog = setTimeout(() => {
+                    logs.push({ level: 'error', text: `⏱️ Execution terminated: Exceeded the ${Math.round(timeoutMs / 1000)}s sandbox timeout (infinite loop protection).` });
+                    runner.cleanup(false);
+                }, timeoutMs);
+            } else if (msg.type === 'log') {
+                if (logs.length < MAX_PY_LOGS) {
+                    logs.push({ level: msg.level || 'log', text: String(msg.text ?? '') });
+                } else if (!logTruncated) {
+                    logTruncated = true;
+                    logs.push({ level: 'warn', text: `[Output truncated at ${MAX_PY_LOGS} lines]` });
+                }
+            } else if (msg.type === 'done') {
+                runner.cleanup(false);
+            }
+        };
+
+        activePythonSandbox = runner;
+        window.addEventListener('message', onMessage);
+        loadWatchdog = setTimeout(() => {
+            logs.push({ level: 'error', text: 'Python runtime load timed out. Check internet connection and retry.' });
+            runner.cleanup(false);
+        }, loadTimeoutMs);
+
+        document.body.appendChild(iframe);
+    });
 }
 
 async function runActivePadCode() {
@@ -17406,7 +17702,8 @@ function renderCyberboard() {
             cardEl.draggable = true;
             cardEl.dataset.id = card.id;
 
-            const prio = (card.priority || 'MED').toUpperCase();
+            const rawPrio = String(card.priority || 'MED').trim().toUpperCase();
+            const prio = ['HIGH', 'MED', 'LOW'].includes(rawPrio) ? rawPrio : 'MED';
             const tagsHtml = (card.tags || []).filter(Boolean).map(t => `<span class="cb-tag-chip">#${escapeHtmlSafe(t)}</span>`).join('');
             const assigneeHtml = card.assignee ? `<span class="cb-assignee-pill">${escapeHtmlSafe(card.assignee)}</span>` : '';
             const prevCol = colIdx > 0 ? cols[colIdx - 1] : null;
@@ -18019,7 +18316,7 @@ if (btnGuestScan) {
     btnGuestScan.addEventListener('click', () => {
         const modal = document.getElementById('airgap-modal');
         const scanBtn = document.getElementById('btn-airgap-scan');
-        if (!modal || !scanBtn || typeof Html5QrcodeScanner === 'undefined') {
+        if (!modal || !scanBtn) {
             showToast('QR scanner is not available. Enter the room code instead.');
             return;
         }
@@ -19134,3 +19431,43 @@ function initExplorerA11y() {
 initExplorerA11y();
 initContextMenuA11y();
 initModalA11y();
+
+
+// =========================================================================
+// LIVE CROSS-MODULE WINDOW BINDINGS
+// Top-level `let`/`const` in classic scripts are lexically scoped and not
+// properties of `window`. Expose live getters/setters so modular scripts in
+// js/*.js always read and write the exact live application state.
+// =========================================================================
+(function exposeLiveLocalCastState() {
+    const bindings = {
+        CHUNK_SIZE:              { get: () => CHUNK_SIZE },
+        vfs:                     { get: () => vfs, set: (v) => { vfs = v; } },
+        unlockedVaults:          { get: () => unlockedVaults, set: (v) => { unlockedVaults = v; } },
+        activeTransfers:         { get: () => activeTransfers },
+        activeTransferMetaCache: { get: () => activeTransferMetaCache },
+        isHost:                  { get: () => isHost, set: (v) => { isHost = v; } },
+        peer:                    { get: () => peer, set: (v) => { peer = v; } },
+        connections:             { get: () => connections, set: (v) => { connections = v; } },
+        hostConnection:          { get: () => hostConnection, set: (v) => { hostConnection = v; } },
+        swarmConnections:        { get: () => swarmConnections, set: (v) => { swarmConnections = v; } },
+        seededSwarmFiles:        { get: () => seededSwarmFiles },
+        swarmBitfields:          { get: () => swarmBitfields },
+        localFileBitfields:      { get: () => localFileBitfields },
+        setupHostPeer:           { get: () => setupHostPeer, set: (v) => { setupHostPeer = v; } },
+        setupClientPeer:         { get: () => setupClientPeer, set: (v) => { setupClientPeer = v; } },
+        guestAlias:              { get: () => (typeof guestAlias !== 'undefined' ? guestAlias : ''), set: (v) => { if (typeof guestAlias !== 'undefined') guestAlias = v; } },
+        guestColor:              { get: () => (typeof guestColor !== 'undefined' ? guestColor : '#00D9FF'), set: (v) => { if (typeof guestColor !== 'undefined') guestColor = v; } },
+        guestAvatar:             { get: () => (typeof guestAvatar !== 'undefined' ? guestAvatar : ''), set: (v) => { if (typeof guestAvatar !== 'undefined') guestAvatar = v; } }
+    };
+    Object.keys(bindings).forEach((key) => {
+        try {
+            Object.defineProperty(window, key, {
+                get: bindings[key].get,
+                set: bindings[key].set,
+                configurable: true,
+                enumerable: true
+            });
+        } catch (e) {}
+    });
+})();

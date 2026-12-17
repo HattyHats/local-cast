@@ -34,7 +34,7 @@ if (btnAirgap) {
     }
 
     if (btnAirgapGenerate) {
-        btnAirgapGenerate.addEventListener('click', () => {
+        btnAirgapGenerate.addEventListener('click', async () => {
             if (html5QrcodeScanner) { html5QrcodeScanner.clear().catch(() => {}); html5QrcodeScanner = null; }
             if (airgapScannerContainer) {
                 airgapScannerContainer.innerHTML = '';
@@ -44,14 +44,21 @@ if (btnAirgap) {
                 airgapQrDisplay.style.display = 'block';
                 airgapQrDisplay.innerHTML = '';
             }
-            
+
             // Use the Host ID or current peer ID
             const myId = (typeof peer !== 'undefined' && peer) ? peer.id : '';
             if (!myId) {
                 if (typeof showToast === 'function') showToast('Peer not ready!', 'error');
                 return;
             }
-            
+
+            if (typeof QRCode === 'undefined' && window.LocalCastLazyLoader) {
+                try {
+                    await window.LocalCastLazyLoader.load('qrcode');
+                } catch (err) {
+                    return;
+                }
+            }
             if (typeof QRCode === 'undefined') {
                 if (typeof showToast === 'function') showToast('QR library failed to load. Check connection and retry.', 'error');
                 return;
@@ -69,7 +76,15 @@ if (btnAirgap) {
     }
 
     if (btnAirgapScan) {
-        btnAirgapScan.addEventListener('click', () => {
+        btnAirgapScan.addEventListener('click', async () => {
+            if (typeof Html5QrcodeScanner === 'undefined' && window.LocalCastLazyLoader) {
+                if (typeof showToast === 'function') showToast('Loading QR scanner...');
+                try {
+                    await window.LocalCastLazyLoader.load('html5qrcode');
+                } catch (err) {
+                    return;
+                }
+            }
             if (typeof Html5QrcodeScanner === 'undefined') {
                 if (typeof showToast === 'function') showToast('QR scanner library failed to load. Check connection and retry.', 'error');
                 return;
@@ -315,7 +330,17 @@ if (emulatorRomInput) {
         emulatorRomInput.style.display = 'none';
         emulatorRomInput.blur(); // Remove focus so Space/Enter don't trigger it again
         const reader = new FileReader();
-        reader.onload = function(evt) {
+        reader.onload = async function(evt) {
+            if (typeof jsnes === 'undefined' && window.LocalCastLazyLoader) {
+                if (typeof showToast === 'function') showToast('Loading NES emulator engine...');
+                try {
+                    await window.LocalCastLazyLoader.load('jsnes');
+                } catch (err) {
+                    emulatorRomInput.style.display = 'block';
+                    emulatorRomInput.value = '';
+                    return;
+                }
+            }
             const started = initEmulator(evt.target.result);
             if (!started) {
                 emulatorRomInput.style.display = 'block';
@@ -720,12 +745,20 @@ function getPeerAvatar(id) {
     return null;
 }
 
-function openCyberspace(fromRadar = false) {
+async function openCyberspace(fromRadar = false) {
     if (fromRadar) {
         const radarModal = document.getElementById('radar-modal');
         if (radarModal) radarModal.classList.add('hidden');
         const radarGuestModal = document.getElementById('radar-guest-modal');
         if (radarGuestModal) radarGuestModal.classList.add('hidden');
+    }
+    if (typeof THREE === 'undefined' && window.LocalCastLazyLoader) {
+        if (typeof showToast === 'function') showToast('Loading 3D Cyberspace engine...');
+        try {
+            await window.LocalCastLazyLoader.load('three');
+        } catch (err) {
+            return;
+        }
     }
     if (cyberspaceOverlay) {
         cyberspaceOverlay.classList.remove('hidden');

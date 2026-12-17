@@ -1,8 +1,25 @@
-const CACHE_NAME = 'localcast-v210';
+const CACHE_PREFIX = 'localcast-';
+const CACHE_NAME = 'localcast-v220';
+
+// Core local shell + startup-only dependencies. Heavy optional libraries
+// (QRCode, Html5Qrcode, Chess, JSZip, JSNES, Three.js) load on demand via
+// js/lazy-loader.js and are cached dynamically on first use.
 const ASSETS = [
     './',
     './index.html',
     './style.css',
+    './js/config.js',
+    './js/lazy-loader.js',
+    './js/encryption.js',
+    './js/settings.js',
+    './js/storage.js',
+    './js/network.js',
+    './js/transfers.js',
+    './js/swarm.js',
+    './js/vault.js',
+    './js/ads.js',
+    './js/privacy.js',
+    './js/ui.js',
     './app.js',
     './plugins.js',
     './manifest.json',
@@ -13,34 +30,37 @@ const ASSETS = [
     './icon-maskable-512.png',
     './apple-touch-icon.png',
     'https://cdnjs.cloudflare.com/ajax/libs/localforage/1.10.0/localforage.min.js',
-    'https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.2/peerjs.min.js',
-    'https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js',
-    'https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js',
-    'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js',
-    'https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js',
-    'https://unpkg.com/html5-qrcode',
-    'https://unpkg.com/jsnes/dist/jsnes.min.js'
+    'https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.2/peerjs.min.js'
 ];
 
 self.addEventListener('install', (e) => {
-    self.skipWaiting();
     e.waitUntil(
         caches.open(CACHE_NAME).then(async (cache) => {
-            const localAssets = ASSETS.filter(a => a.startsWith('.'));
-            const cdnAssets = ASSETS.filter(a => !a.startsWith('.'));
-            // Bypass the HTTP cache: otherwise install can snapshot a stale index.html.
-            // Cache each local asset independently; one unavailable image must not
-            // leave the whole offline shell empty.
-            const localRequests = localAssets.map(url => new Request(url, { cache: 'no-store' }));
-            const localResults = await Promise.allSettled(localRequests.map(req => cache.add(req)));
+            const localAssets = ASSETS.filter((a) => a.startsWith('.'));
+            const cdnAssets = ASSETS.filter((a) => !a.startsWith('.'));
+            // Bypass the HTTP cache so an install never snapshots a stale shell.
+            const localRequests = localAssets.map((url) => new Request(url, { cache: 'no-store' }));
+            const localResults = await Promise.allSettled(localRequests.map((req) => cache.add(req)));
             localResults.forEach((result, i) => {
                 if (result.status === 'rejected') {
                     console.warn('SW local pre-cache skipped:', localAssets[i], result.reason);
                 }
             });
-            return Promise.allSettled(cdnAssets.map(url => cache.add(url)));
+            await Promise.allSettled(cdnAssets.map((url) => cache.add(url)));
+        }).then(() => {
+            // Only skipWaiting immediately if there is no active controller yet (first install).
+            // For upgrades on an active session, wait for SKIP_WAITING so active transfers are never interrupted!
+            if (!self.registration.active) {
+                return self.skipWaiting();
+            }
         })
     );
+});
+
+self.addEventListener('message', (e) => {
+    if (e.data && e.data.type === 'SKIP_WAITING') {
+        self.skipWaiting();
+    }
 });
 
 self.addEventListener('fetch', (e) => {
@@ -52,13 +72,18 @@ self.addEventListener('fetch', (e) => {
     // Intercept same-origin Web Share Target POST request only
     if (e.request.method === 'POST' && isSameOrigin && parsedUrl.pathname.endsWith('/index.html')) {
         e.respondWith((async () => {
+            let shareFailed = false;
             try {
                 const formData = await e.request.formData();
                 const files = formData.getAll('shared_files');
                 if (files && files.length > 0) {
                     const db = await new Promise((resolve, reject) => {
                         const req = indexedDB.open('LocalCastShareDB', 1);
-                        req.onupgradeneeded = () => req.result.createObjectStore('shares');
+                        req.onupgradeneeded = () => {
+                            if (!req.result.objectStoreNames.contains('shares')) {
+                                req.result.createObjectStore('shares');
+                            }
+                        };
                         req.onsuccess = () => resolve(req.result);
                         req.onerror = () => reject(req.error);
                     });
@@ -71,9 +96,10 @@ self.addEventListener('fetch', (e) => {
                     });
                 }
             } catch (err) {
-                console.error("SW Share Target Error:", err);
+                shareFailed = true;
+                console.error('SW Share Target Error:', err);
             }
-            return Response.redirect('./index.html', 303);
+            return Response.redirect(shareFailed ? './index.html?share_error=1' : './index.html', 303);
         })());
         return;
     }
@@ -112,8 +138,7 @@ self.addEventListener('fetch', (e) => {
         return;
     }
 
-    // Navigations bypass the HTTP cache so a new build is picked up on the next
-    // load instead of being masked by a heuristically fresh index.html.
+    // Navigations bypass the HTTP cache so a new build is picked up on next load.
     let networkRequest = e.request;
     if (e.request.mode === 'navigate') {
         try {
@@ -126,8 +151,6 @@ self.addEventListener('fetch', (e) => {
             if (!response || response.status !== 200 || (response.type !== 'basic' && response.type !== 'cors')) {
                 return response;
             }
-            // Don't store page navigations: it grows a cache entry per ?room= URL
-            // and the offline fallback already uses the precached index.html.
             if (e.request.mode !== 'navigate') {
                 const resClone = response.clone();
                 caches.open(CACHE_NAME).then((cache) => {
@@ -147,11 +170,13 @@ self.addEventListener('fetch', (e) => {
     );
 });
 
+// CRITICAL FIX (Audit Issue 8): Only delete caches owned by Local-Cast!
+// Never remove unrelated caches that another application on the same origin owns.
 self.addEventListener('activate', (e) => {
     e.waitUntil(
         caches.keys().then((keyList) => {
             return Promise.all(keyList.map((key) => {
-                if (key !== CACHE_NAME) {
+                if (key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME) {
                     return caches.delete(key);
                 }
             }));

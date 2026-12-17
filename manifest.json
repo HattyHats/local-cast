@@ -1,13 +1,13 @@
 {
     "name": "Local-Cast",
     "short_name": "LocalCast",
-    "version": "3.9.0",
-    "description": "A serverless, browser-based local network media streaming hub.",
+    "version": "4.0.0",
+    "description": "Direct browser-to-browser encrypted peer-to-peer file sharing with SHA-256 verification and zero central file storage.",
     "start_url": "./index.html",
     "scope": "./",
     "display": "standalone",
-    "background_color": "#07090e",
-    "theme_color": "#07090e",
+    "background_color": "#080D16",
+    "theme_color": "#080D16",
     "icons": [
         {
             "src": "./icon-192.png?v=2",

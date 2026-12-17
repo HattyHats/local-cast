@@ -43,27 +43,21 @@
     }
     </script>
 
-    <link rel="stylesheet" href="style.css?v=125">
-    <link rel="manifest" href="manifest.json?v=2">
+    <link rel="stylesheet" href="style.css?v=220">
+    <link rel="manifest" href="manifest.json?v=3">
     <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png?v=2">
     <link rel="icon" type="image/png" sizes="512x512" href="icon-512.png?v=2">
     <link rel="apple-touch-icon" href="apple-touch-icon.png?v=2">
-    <meta name="theme-color" content="#07090e">
+    <meta name="theme-color" content="#080D16">
     
-    <!-- Google Fonts: Roboto Mono for Terminal, Inter for UI -->
+    <!-- Google Fonts: Inter for UI, Space Grotesk for headings, JetBrains Mono for room codes & telemetry -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Roboto+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
 
-    <!-- External Core Libraries -->
+    <!-- Startup-only Core Libraries (Optional feature libraries load on demand via js/lazy-loader.js) -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/localforage/1.10.0/localforage.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.2/peerjs.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
-    <script src="https://unpkg.com/html5-qrcode" type="text/javascript"></script>
-    <script src="https://unpkg.com/jsnes/dist/jsnes.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 </head>
 <body>
     <canvas id="network-bg" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: -2; pointer-events: none;"></canvas>
@@ -102,22 +96,37 @@
                 <div class="logo glitch-title" data-text="LOCALCAST">
                     <span class="logo-brand">Local</span><span class="logo-accent">Cast</span>
                 </div>
-                <span class="badge-version">P2P v3.9</span>
+                <span class="badge-version">P2P v4.0</span>
+                <button type="button" id="connection-mode-badge" class="conn-badge conn-standby" title="Click for Connection Diagnostics (Direct P2P vs Relayed)">Direct P2P Ready</button>
+                <span id="room-expiry-badge" class="room-expiry-badge hidden" title="Room auto-expiration countdown"></span>
             </div>
             <div class="header-actions">
-                <button id="btn-theme-toggle" class="btn-icon header-btn host-secondary" title="Themes & Aesthetics" data-more-group="APP" data-more-order="210" data-more-label="Appearance">
+                <div class="mode-switcher" role="group" aria-label="Interface complexity mode">
+                    <button type="button" id="btn-mode-simple" class="mode-switch-btn active" aria-pressed="true" title="Simple Mode — streamlined file sharing">Simple</button>
+                    <button type="button" id="btn-mode-advanced" class="mode-switch-btn" aria-pressed="false" title="Advanced Mode — vaults, collaboration, arcade &amp; 3D tools">Advanced</button>
+                </div>
+                <button type="button" id="btn-privacy-center" class="btn-icon header-btn host-secondary" title="Privacy Center &amp; Local Storage Manager" aria-label="Privacy Center" data-more-group="APP" data-more-order="200" data-more-label="Privacy &amp; Storage">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><circle cx="12" cy="11" r="2.5"></circle></svg>
+                </button>
+                <button type="button" id="btn-transfer-history" class="btn-icon header-btn host-secondary" title="Transfer History" aria-label="Transfer History" data-more-group="ROOM" data-more-order="15" data-more-label="Transfer History">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 15 15"></polyline></svg>
+                </button>
+                <button type="button" id="btn-settings-header" class="btn-icon header-btn host-secondary" title="Settings, Device Name &amp; TURN Relay" aria-label="Settings" data-more-group="APP" data-more-order="205" data-more-label="Settings">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+                </button>
+                <button id="btn-theme-toggle" class="btn-icon header-btn host-secondary" title="Themes &amp; Aesthetics" data-more-group="APP" data-more-order="210" data-more-label="Appearance">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"></path></svg>
                 </button>
-                <button id="btn-cyberspace" class="btn-icon header-btn hidden host-secondary" title="Enter 3D Cyberspace" data-more-group="TOOLS" data-more-order="120" data-more-label="CyberSpace">
+                <button id="btn-cyberspace" class="btn-icon header-btn hidden host-secondary advanced-only" title="Enter 3D Cyberspace" data-more-group="TOOLS" data-more-order="120" data-more-label="CyberSpace">
                     <svg viewBox="0 0 24 24" fill="none" stroke="#ff00ff" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>
                 </button>
                 <button id="btn-airgap" class="btn-icon header-btn host-secondary" title="QR Room Invite" data-more-group="ROOM" data-more-order="10" data-more-label="Room QR">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="#39ff14" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><line x1="9" y1="9" x2="15" y2="15"></line><line x1="15" y1="9" x2="9" y2="15"></line></svg>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="#35E69B" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect><path d="M14 14h3v3h-3zM18 18h3v3h-3z"></path></svg>
                 </button>
-                <button id="btn-intercom" class="btn-icon header-btn host-secondary" title="Live P2P Intercom" data-more-group="ROOM" data-more-order="40" data-more-label="Intercom">
+                <button id="btn-intercom" class="btn-icon header-btn host-secondary advanced-only" title="Live P2P Intercom" data-more-group="ROOM" data-more-order="40" data-more-label="Intercom">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="23"></line><line x1="8" y1="23" x2="16" y2="23"></line></svg>
                 </button>
-                <button id="btn-privacy-inspector" class="btn-icon header-btn host-secondary" title="Proof of Privacy & Connection Inspector" data-more-group="ROOM" data-more-order="20" data-more-label="Connection details" style="border-color: var(--neon-green); color: var(--neon-green); box-shadow: 0 0 8px rgba(57, 255, 20, 0.2);">
+                <button id="btn-privacy-inspector" class="btn-icon header-btn host-secondary advanced-only" title="Proof of Privacy &amp; Connection Inspector" data-more-group="ROOM" data-more-order="20" data-more-label="Connection details" style="border-color: var(--neon-green); color: var(--neon-green);">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
                         <path d="M9 12l2 2 4-4"></path>
@@ -125,24 +134,24 @@
                 </button>
                 <button id="btn-join-room-header" class="join-room-pill" title="Join a Peer Room by Code or Invite Link" aria-label="Join a room">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width: 13px; height: 13px;"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"></path><polyline points="10 17 15 12 10 7"></polyline><line x1="15" y1="12" x2="3" y2="12"></line></svg>
-                    <span>JOIN ROOM</span>
+                    <span>Join Room</span>
                 </button>
-                <button id="btn-info" class="host-secondary" data-more-group="APP" data-more-order="220" data-more-label="System specs" style="display: flex; align-items: center; gap: 6px; background: rgba(0, 240, 255, 0.1); border: 1px solid var(--neon-blue); border-radius: 20px; padding: 0.35rem 0.85rem; color: var(--neon-blue); font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 1px; cursor: pointer; box-shadow: 0 0 10px rgba(0, 240, 255, 0.2); transition: all 0.2s ease;" title="System Specifications" onmouseover="this.style.background='rgba(0, 240, 255, 0.2)';" onmouseout="this.style.background='rgba(0, 240, 255, 0.1)';">
+                <button id="btn-info" class="host-secondary advanced-only" data-more-group="APP" data-more-order="220" data-more-label="System specs" style="display: flex; align-items: center; gap: 6px; background: rgba(0, 217, 255, 0.1); border: 1px solid var(--neon-blue); border-radius: 20px; padding: 0.35rem 0.85rem; color: var(--neon-blue); font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.5px; cursor: pointer; transition: all 0.2s ease;" title="System Specifications">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width: 14px; height: 14px;"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
-                    <span>SYS_SPECS</span>
+                    <span>Specs</span>
                 </button>
 
-                <button id="btn-screenshare-header" class="btn-icon header-btn host-secondary" title="Live P2P Screen Share" data-more-group="TOOLS" data-more-order="110" data-more-label="Screen share" style="border-color: var(--neon-purple); color: var(--neon-purple);">
+                <button id="btn-screenshare-header" class="btn-icon header-btn host-secondary advanced-only" title="Live P2P Screen Share" data-more-group="TOOLS" data-more-order="110" data-more-label="Screen share" style="border-color: var(--neon-purple); color: var(--neon-purple);">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg>
                 </button>
-                <button id="btn-scratchpad-header" class="btn-icon header-btn hidden host-secondary" title="QuickPad" data-more-group="TOOLS" data-more-order="115" data-more-label="QuickPad" style="border-color: var(--neon-purple); color: var(--neon-purple);">
+                <button id="btn-scratchpad-header" class="btn-icon header-btn hidden host-secondary advanced-only" title="QuickPad" data-more-group="TOOLS" data-more-order="115" data-more-label="QuickPad" style="border-color: var(--neon-purple); color: var(--neon-purple);">
                     <svg viewBox="0 0 24 24" fill="none" stroke="var(--neon-purple)" stroke-width="2"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>
                 </button>
-                <button id="btn-whiteboard-header" class="btn-icon header-btn hidden host-secondary" title="Collaborative Whiteboard" data-more-group="TOOLS" data-more-order="118" data-more-label="Whiteboard" style="border-color: #fcee0a; color: #fcee0a;">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="#fcee0a" stroke-width="2"><path d="M3 3v18h18"></path><path d="M18.7 8l-5.1 5.2-2.8-2.7L7 14.3"></path></svg>
+                <button id="btn-whiteboard-header" class="btn-icon header-btn hidden host-secondary advanced-only" title="Collaborative Whiteboard" data-more-group="TOOLS" data-more-order="118" data-more-label="Whiteboard" style="border-color: var(--neon-yellow); color: var(--neon-yellow);">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"></path><path d="M18.7 8l-5.1 5.2-2.8-2.7L7 14.3"></path></svg>
                 </button>
-                <button id="btn-cyberboard-header" class="btn-icon header-btn hidden host-secondary" title="CyberBoard (Kanban & Data Tables)" data-more-group="TOOLS" data-more-order="130" data-more-label="CyberBoard" style="border-color: #00ff88; color: #00ff88;">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="#00ff88" stroke-width="2"><rect x="3" y="3" width="7" height="18" rx="1"></rect><rect x="14" y="3" width="7" height="11" rx="1"></rect></svg>
+                <button id="btn-cyberboard-header" class="btn-icon header-btn hidden host-secondary advanced-only" title="CyberBoard (Kanban &amp; Data Tables)" data-more-group="TOOLS" data-more-order="130" data-more-label="CyberBoard" style="border-color: var(--neon-green); color: var(--neon-green);">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="18" rx="1"></rect><rect x="14" y="3" width="7" height="11" rx="1"></rect></svg>
                 </button>
                 <button id="btn-chat-toggle" class="btn-icon header-btn host-secondary" title="Open Mesh Chat" data-more-group="ROOM" data-more-order="30" data-more-label="Mesh chat" data-more-unread-source="chat-badge" style="position: relative;">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
@@ -170,15 +179,30 @@
             </div>
         </header>
 
+        <!-- OFFLINE MODE BANNER (Clearly separates local file management from online P2P) -->
+        <div id="offline-status-banner" class="system-banner system-banner-warn hidden" role="status">
+            <span>Offline mode — Local file management works offline, but peer-to-peer room connections require network access.</span>
+            <button type="button" id="btn-offline-retry" class="banner-action-btn">Retry Connection</button>
+        </div>
+
+        <!-- SERVICE WORKER UPDATE BANNER (Protects active transfers before reloading) -->
+        <div id="sw-update-banner" class="system-banner system-banner-info hidden" role="status">
+            <span id="sw-update-message">A new Local-Cast update is ready.</span>
+            <div class="banner-actions">
+                <button type="button" id="btn-sw-apply-update" class="banner-action-btn primary">Update Now</button>
+                <button type="button" id="btn-sw-dismiss-update" class="banner-action-btn">Later</button>
+            </div>
+        </div>
+
         <!-- HOST VIEW -->
         <main id="host-view" class="view hidden">
             <div class="cards-container">
                 
                 <!-- Action Card -->
                 <div class="card action-card">
-                    <h2>SERVER ACTIONS</h2>
+                    <h2>Room &amp; File Actions</h2>
                     <div class="action-buttons">
-                        <button id="btn-share-server" class="custom-btn action-btn btn-share-action" style="background: rgba(0, 240, 255, 0.1); border-color: var(--neon-blue); color: var(--neon-blue); font-weight: 700; box-shadow: 0 0 10px rgba(0, 240, 255, 0.15);">
+                        <button id="btn-share-server" class="custom-btn action-btn btn-share-action" style="background: rgba(0, 217, 255, 0.12); border-color: var(--neon-blue); color: var(--neon-blue); font-weight: 700;">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                 <circle cx="18" cy="5" r="3"></circle>
                                 <circle cx="6" cy="12" r="3"></circle>
@@ -186,7 +210,7 @@
                                 <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line>
                                 <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line>
                             </svg>
-                            <span>Share</span>
+                            <span>Share Room</span>
                         </button>
                         <button id="btn-new-folder" class="custom-btn action-btn">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path><line x1="12" y1="11" x2="12" y2="17"></line><line x1="9" y1="14" x2="15" y2="14"></line></svg>
@@ -194,51 +218,51 @@
                         </button>
                         <button id="btn-upload-files" class="custom-btn action-btn">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><polyline points="13 2 13 9 20 9"></polyline></svg>
-                            <span>Upload Files</span>
+                            <span>Send Files</span>
                         </button>
                         <button id="btn-upload-folder" class="custom-btn action-btn">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
-                            <span>Upload Folder</span>
-                        </button>
-                        <button id="btn-mount-native" class="custom-btn action-btn" style="border-color: var(--neon-blue); color: var(--neon-blue);" title="Mount a local folder as an encrypted Native Vault">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path><rect x="10" y="11" width="8" height="6" rx="1"></rect><path d="M12 11V9a2 2 0 0 1 4 0v2"></path></svg>
-                            <span>Mount Native</span>
-                        </button>
-                        <button id="btn-live-scratchpad" class="custom-btn action-btn" style="border-color: var(--neon-purple); color: var(--neon-purple);">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>
-                            <span>QuickPad</span>
-                        </button>
-                        <button id="btn-whiteboard" class="custom-btn action-btn" style="border-color: #fcee0a; color: #fcee0a;">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"></path><path d="M18.7 8l-5.1 5.2-2.8-2.7L7 14.3"></path></svg>
-                            <span>Whiteboard</span>
-                        </button>
-                        <button id="btn-cyberboard-host" class="custom-btn action-btn" style="border-color: #00ff88; color: #00ff88;">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="18" rx="1"></rect><rect x="14" y="3" width="7" height="11" rx="1"></rect></svg>
-                            <span>CyberBoard</span>
-                        </button>
-                        <button id="btn-screenshare-host" class="custom-btn action-btn" style="border-color: var(--neon-purple); color: var(--neon-purple);">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg>
-                            <span>Screen Share</span>
+                            <span>Send Folder</span>
                         </button>
                         <button id="btn-download-all-host" class="custom-btn action-btn" style="border-color: var(--neon-blue);">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
                             <span>Download All</span>
                         </button>
-                        <button id="btn-radar" class="custom-btn action-btn" style="border-color: #39ff14; color: #39ff14;">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><circle cx="12" cy="12" r="6"></circle><circle cx="12" cy="12" r="2"></circle><line x1="12" y1="12" x2="19.07" y2="4.93"></line></svg>
-                            <span>Radar</span>
-                        </button>
-                        <button id="btn-export-workspace" class="custom-btn action-btn" style="border-color: rgba(57, 255, 20, 0.45); color: var(--neon-green);" title="Save Workspace Snapshot (.lcroom)">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg>
-                            <span>Save .lcroom</span>
-                        </button>
-                        <button id="btn-import-workspace" class="custom-btn action-btn" style="border-color: rgba(0, 240, 255, 0.45); color: var(--neon-blue);" title="Load Workspace Snapshot (.lcroom)">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
-                            <span>Load .lcroom</span>
-                        </button>
                         <button id="btn-burn" class="custom-btn action-btn action-btn-burn">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
                             <span>Burn Server</span>
+                        </button>
+                        <button id="btn-mount-native" class="custom-btn action-btn advanced-only" style="border-color: var(--neon-blue); color: var(--neon-blue);" title="Mount a local folder as an encrypted Native Vault">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path><rect x="10" y="11" width="8" height="6" rx="1"></rect><path d="M12 11V9a2 2 0 0 1 4 0v2"></path></svg>
+                            <span>Mount Native</span>
+                        </button>
+                        <button id="btn-live-scratchpad" class="custom-btn action-btn advanced-only" style="border-color: var(--neon-purple); color: var(--neon-purple);">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>
+                            <span>QuickPad</span>
+                        </button>
+                        <button id="btn-whiteboard" class="custom-btn action-btn advanced-only" style="border-color: var(--neon-yellow); color: var(--neon-yellow);">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"></path><path d="M18.7 8l-5.1 5.2-2.8-2.7L7 14.3"></path></svg>
+                            <span>Whiteboard</span>
+                        </button>
+                        <button id="btn-cyberboard-host" class="custom-btn action-btn advanced-only" style="border-color: var(--neon-green); color: var(--neon-green);">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="18" rx="1"></rect><rect x="14" y="3" width="7" height="11" rx="1"></rect></svg>
+                            <span>CyberBoard</span>
+                        </button>
+                        <button id="btn-screenshare-host" class="custom-btn action-btn advanced-only" style="border-color: var(--neon-purple); color: var(--neon-purple);">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg>
+                            <span>Screen Share</span>
+                        </button>
+                        <button id="btn-radar" class="custom-btn action-btn advanced-only" style="border-color: var(--neon-green); color: var(--neon-green);">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><circle cx="12" cy="12" r="6"></circle><circle cx="12" cy="12" r="2"></circle><line x1="12" y1="12" x2="19.07" y2="4.93"></line></svg>
+                            <span>Radar</span>
+                        </button>
+                        <button id="btn-export-workspace" class="custom-btn action-btn advanced-only" style="border-color: rgba(53, 230, 155, 0.45); color: var(--neon-green);" title="Save Workspace Snapshot (.lcroom)">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg>
+                            <span>Save .lcroom</span>
+                        </button>
+                        <button id="btn-import-workspace" class="custom-btn action-btn advanced-only" style="border-color: rgba(0, 217, 255, 0.45); color: var(--neon-blue);" title="Load Workspace Snapshot (.lcroom)">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
+                            <span>Load .lcroom</span>
                         </button>
                     </div>
                     <input type="file" id="file-input" multiple class="hidden-input" style="display: none;">
@@ -247,8 +271,8 @@
                 </div>
 
                 <!-- Session Telemetry Card -->
-                <div class="card" id="session-telemetry-card">
-                    <h2>SESSION TELEMETRY</h2>
+                <div class="card advanced-only" id="session-telemetry-card">
+                    <h2>Session Telemetry</h2>
                     <div style="display: flex; flex-direction: column; gap: 0.32rem; font-family: var(--font-mono); font-size: 0.69rem;">
                         <div style="display: flex; justify-content: space-between; align-items: center;">
                             <span style="color: var(--text-muted);">ROLE:</span>
@@ -267,7 +291,7 @@
                             <span style="color: var(--neon-green);">ACTIVE</span>
                         </div>
                         <div style="margin-top: 0.18rem; padding-top: 0.3rem; border-top: 1px solid rgba(255, 255, 255, 0.08); display: flex; flex-direction: column; gap: 0.32rem;">
-                            <button id="btn-open-privacy-inspector" class="custom-btn" style="width: 100%; font-size: 0.62rem; padding: 0.28rem 0.38rem; display: flex; align-items: center; justify-content: center; gap: 5px; border: 1px solid var(--neon-green); color: var(--neon-green); background: rgba(57, 255, 20, 0.08); border-radius: 4px; cursor: pointer; box-shadow: 0 0 8px rgba(57, 255, 20, 0.15);" title="Inspect direct P2P transport & verify zero-server privacy">
+                            <button id="btn-open-privacy-inspector" class="custom-btn" style="width: 100%; font-size: 0.62rem; padding: 0.28rem 0.38rem; display: flex; align-items: center; justify-content: center; gap: 5px; border: 1px solid var(--neon-green); color: var(--neon-green); background: rgba(53, 230, 155, 0.08); border-radius: 4px; cursor: pointer;" title="Inspect direct P2P transport &amp; verify zero-server privacy">
                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width: 11px; height: 11px;">
                                     <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
                                     <path d="M9 12l2 2 4-4"></path>
@@ -287,16 +311,18 @@
                     </div>
                 </div>
 
-                <!-- AFFIZY AD UNIT (Host Sidebar) -->
-                <div class="card ad-card" id="host-sidebar-ad" style="padding: 0.35rem; text-align: center; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center;">
+                <!-- AFFIZY AD UNIT (Host Sidebar — preserved in both Simple & Advanced modes) -->
+                <div class="card ad-card ad-slot-reserved" id="host-sidebar-ad">
+                    <div class="ad-sponsored-label">Sponsored</div>
                     <script src="https://affizy.network/delivery.js" async></script>
                     <div class="affizy-ad" data-zone="1140"></div>
                 </div>
 
-                <!-- HATTY'S NEWS BANNER AD (Host Sidebar) -->
-                <div class="card ad-card" id="hatty-news-ad" style="padding: 0.32rem; text-align: center; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center;">
+                <!-- HATTY'S NEWS BANNER AD (Host Sidebar — preserved in both Simple & Advanced modes) -->
+                <div class="card ad-card ad-banner-reserved" id="hatty-news-ad">
+                    <div class="ad-sponsored-label">Sponsored</div>
                     <a href="https://hattynews.org/" target="_blank" rel="noopener noreferrer" class="hatty-news-banner-link" title="Visit Hatty's News — Crypto news, ranked by wire consensus">
-                        <img src="hatty-news-banner-970x250.gif" alt="Hatty's News — Crypto news, ranked by wire consensus" class="hatty-news-banner-img" />
+                        <img src="hatty-news-banner-970x250.gif" alt="Hatty's News — Crypto news, ranked by wire consensus" class="hatty-news-banner-img" width="970" height="250" />
                     </a>
                 </div>
 
@@ -320,9 +346,87 @@
 
             </div>
 
-            <!-- File Explorer -->
+            <!-- File Explorer + Quick Transfer Hero -->
             <div class="explorer-section" id="host-explorer">
-                <div class="explorer-header" style="display: flex; flex-direction: column; gap: 1rem;">
+                <!-- QUICK TRANSFER HERO (First-time clarity within 5 seconds) -->
+                <section id="quick-transfer-hero" class="quick-transfer-hero" aria-label="Direct peer-to-peer file sharing">
+                    <div class="hero-top-row">
+                        <div>
+                            <h1 class="hero-headline">Share files directly between devices.</h1>
+                            <p class="hero-subheadline">No account required. No central file storage. Verified, encrypted peer-to-peer transfers.</p>
+                        </div>
+                        <div class="hero-top-actions">
+                            <div class="hero-room-pill">
+                                <span class="hero-room-label">Your Room</span>
+                                <code id="hero-room-code-display">...</code>
+                            </div>
+                            <button type="button" id="btn-toggle-hero" class="hero-collapse-btn" aria-expanded="true" title="Hide or show the Quick Transfer panel to give the File Explorer more space">Hide Panel</button>
+                        </div>
+                    </div>
+
+                    <div class="hero-dual-grid">
+                        <!-- Send Files Card -->
+                        <div class="hero-action-card hero-send-card" id="hero-send-dropzone" role="region" aria-label="Send files" tabindex="0">
+                            <div class="hero-card-title">
+                                <span class="hero-card-icon send-icon">↑</span>
+                                <span>Send files</span>
+                            </div>
+                            <p class="hero-card-desc">Drag &amp; drop files anywhere, pick from your device, or share your room link.</p>
+                            <div class="hero-btn-row">
+                                <button type="button" id="btn-hero-browse-files" class="hero-btn hero-btn-primary">Browse device</button>
+                                <button type="button" id="btn-hero-browse-folder" class="hero-btn hero-btn-secondary">Folder</button>
+                                <button type="button" id="btn-hero-share-room" class="hero-btn hero-btn-accent">Share room</button>
+                            </div>
+                        </div>
+
+                        <!-- Receive Files Card -->
+                        <div class="hero-action-card hero-receive-card" role="region" aria-label="Receive files">
+                            <div class="hero-card-title">
+                                <span class="hero-card-icon recv-icon">↓</span>
+                                <span>Receive files</span>
+                            </div>
+                            <p class="hero-card-desc">Enter a host's room code, paste an invitation link, or scan a QR code.</p>
+                            <form id="hero-receive-form" class="hero-receive-form">
+                                <label class="guest-visually-hidden" for="hero-room-code-input">Room code or invite link</label>
+                                <input type="text" id="hero-room-code-input" class="custom-input hero-code-input" placeholder="Room code or invite link..." autocomplete="off" spellcheck="false" />
+                                <button type="submit" class="hero-btn hero-btn-primary">Connect</button>
+                                <button type="button" id="btn-hero-scan-qr" class="hero-btn hero-btn-secondary" title="Scan QR code">QR</button>
+                            </form>
+                        </div>
+                    </div>
+
+                    <div class="hero-privacy-note">
+                        <span>Your files stay under your control. Local-Cast transfers files between connected devices without storing them on our file servers. Your browser may temporarily store data to support transfers and recovery.</span>
+                        <button type="button" id="btn-hero-privacy-link" class="hero-inline-link">Privacy Center &amp; Storage</button>
+                    </div>
+
+                    <div class="hero-status-strip">
+                        <button type="button" id="btn-open-diagnostics" class="hero-stat-chip" title="Open Connection Diagnostics">
+                            <span class="chip-label">Connection</span>
+                            <strong id="hero-connection-status">Direct P2P Ready</strong>
+                            <span id="hero-connection-quality" class="chip-sub">Ready</span>
+                        </button>
+                        <div class="hero-stat-chip">
+                            <span class="chip-label">Transfers</span>
+                            <strong id="hero-active-transfers">Idle</strong>
+                        </div>
+                        <div class="hero-stat-chip">
+                            <span class="chip-label">Connected</span>
+                            <strong id="hero-connected-peers">0 devices</strong>
+                        </div>
+                        <button type="button" id="btn-hero-history" class="hero-stat-chip" title="Open Transfer History">
+                            <span class="chip-label">Recent</span>
+                            <strong id="hero-recent-activity">No transfers yet</strong>
+                        </button>
+                        <button type="button" id="btn-hero-settings" class="hero-stat-chip" title="Change Device Name &amp; Settings">
+                            <span class="chip-label">Device</span>
+                            <strong id="hero-device-name">This Device</strong>
+                        </button>
+                        <button type="button" id="btn-hero-advanced-tools" class="hero-mode-chip">Advanced Tools</button>
+                    </div>
+                </section>
+
+                <div class="explorer-header" style="display: flex; flex-direction: column; gap: 0.75rem;">
                     <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap;">
                         <h2>FILE EXPLORER</h2>
                         <div class="explorer-tools" style="display: flex; gap: 0.5rem; align-items: center;">
@@ -439,14 +543,16 @@
                 <input type="file" id="client-folder-input" webkitdirectory directory multiple class="hidden-input" style="display: none;">
             </div>
 
-            <!-- GUEST AD BANNERS (Client View) -->
+            <!-- GUEST AD BANNERS (Client View — preserved in both Simple & Advanced modes) -->
             <div class="client-ads-container" id="client-ads-container">
-                <div class="card ad-card" id="client-sidebar-ad" style="padding: 0.35rem; text-align: center; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center;">
+                <div class="card ad-card ad-slot-reserved" id="client-sidebar-ad">
+                    <div class="ad-sponsored-label">Sponsored</div>
                     <div class="affizy-ad" data-zone="1140"></div>
                 </div>
-                <div class="card ad-card" id="client-hatty-news-ad" style="padding: 0.32rem; text-align: center; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center;">
+                <div class="card ad-card ad-banner-reserved" id="client-hatty-news-ad">
+                    <div class="ad-sponsored-label">Sponsored</div>
                     <a href="https://hattynews.org/" target="_blank" rel="noopener noreferrer" class="hatty-news-banner-link" title="Visit Hatty's News — Crypto news, ranked by wire consensus">
-                        <img src="hatty-news-banner-970x250.gif" alt="Hatty's News — Crypto news, ranked by wire consensus" class="hatty-news-banner-img" />
+                        <img src="hatty-news-banner-970x250.gif" alt="Hatty's News — Crypto news, ranked by wire consensus" class="hatty-news-banner-img" width="970" height="250" />
                     </a>
                 </div>
             </div>
@@ -1113,9 +1219,11 @@ Scanning active WebRTC peer connection...
     <div id="theme-modal" class="modal hidden" style="z-index: 9999;">
         <div class="modal-content card" style="max-width: 400px; width: 90%;">
             <h2 class="neon-blue">AESTHETIC PROTOCOLS</h2>
-            <div class="theme-options" style="display: flex; flex-direction: column; gap: 1rem; margin-top: 1.5rem;">
+            <div class="theme-options" style="display: flex; flex-direction: column; gap: 0.65rem; margin-top: 1.25rem;">
                 <h3 style="color: var(--text-main); font-size: 0.9rem; border-bottom: 1px solid var(--border-color); padding-bottom: 0.5rem;">COLOR PALETTE</h3>
-                <button class="custom-btn theme-btn" data-theme="synthwave" style="background: transparent; border: 1px solid #00f0ff; color: #00f0ff;">SYNTHWAVE (DEFAULT)</button>
+                <button class="custom-btn theme-btn" data-theme="cyberpunk" style="background: transparent; border: 1px solid #00D9FF; color: #00D9FF;">CYBERPUNK PRO (DEFAULT)</button>
+                <button class="custom-btn theme-btn" data-theme="light" style="background: transparent; border: 1px solid #38bdf8; color: var(--text-main);">CLEAN LIGHT (HIGH CONTRAST)</button>
+                <button class="custom-btn theme-btn" data-theme="synthwave" style="background: transparent; border: 1px solid #00f0ff; color: #00f0ff;">SYNTHWAVE CLASSIC</button>
                 <button class="custom-btn theme-btn" data-theme="matrix" style="background: transparent; border: 1px solid #39ff14; color: #39ff14;">MATRIX TERMINAL</button>
                 <button class="custom-btn theme-btn" data-theme="nightcity" style="background: transparent; border: 1px solid #ff00ff; color: #ff00ff;">NIGHT CITY</button>
                 <button class="custom-btn theme-btn" data-theme="bloodmoon" style="background: transparent; border: 1px solid #ff003c; color: #ff003c;">BLOOD MOON</button>
@@ -2452,14 +2560,324 @@ Scanning active WebRTC peer connection...
         <div id="cyberspace-container" style="width: 100%; height: 100%;"></div>
     </div>
 
-    <!-- SCRIPTS -->
-    <script src="app.js?v=144"></script>
-    <script src="plugins.js?v=15"></script>
+    <!-- PRIVACY CENTER & LOCAL STORAGE MANAGER MODAL -->
+    <div id="privacy-center-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="privacy-center-title" style="z-index: 10015;">
+        <div class="modal-content card pc-modal-card">
+            <div class="pc-header">
+                <div>
+                    <h2 id="privacy-center-title">Privacy Center &amp; Storage</h2>
+                    <p class="pc-subtitle">Clear, transparent details on how transfers, local browser data, relays, and ads work.</p>
+                </div>
+                <button type="button" id="btn-close-privacy-center" class="btn-icon btn-close-modal" title="Close Privacy Center" aria-label="Close Privacy Center">✕</button>
+            </div>
+
+            <div class="pc-tabs" role="tablist">
+                <button type="button" class="pc-tab-btn active" role="tab" aria-selected="true" data-pc-tab="overview">How It Works</button>
+                <button type="button" class="pc-tab-btn" role="tab" aria-selected="false" data-pc-tab="storage">Storage Manager</button>
+                <button type="button" class="pc-tab-btn" role="tab" aria-selected="false" data-pc-tab="network">Network &amp; Ads</button>
+            </div>
+
+            <div class="pc-tab-panel" data-pc-panel="overview">
+                <div class="pc-callout">
+                    <strong>Your files stay under your control.</strong> Local-Cast transfers files directly between connected browsers using WebRTC with ECDH P-256 + AES-GCM-256 encryption and SHA-256 verification. We do not operate central file storage servers.
+                </div>
+                <div class="pc-info-grid">
+                    <div class="pc-info-box">
+                        <h3>How peer-to-peer transfers work</h3>
+                        <p>Devices exchange temporary handshake tokens through the PeerJS signaling broker (<code>0.peerjs.com</code>), then open an encrypted WebRTC DataChannel directly between devices. Every chunk is size-checked and assembled files are verified by byte size and SHA-256 checksum.</p>
+                    </div>
+                    <div class="pc-info-box">
+                        <h3>Direct vs. Relayed (TURN) connections</h3>
+                        <p><strong>Direct P2P (default):</strong> Traffic flows directly between devices (peers can see each other's IP, like VoIP/BitTorrent).<br><strong>Optional TURN Relay:</strong> If corporate firewalls or mobile carriers block direct paths, you may configure a TURN fallback in Settings. Traffic remains end-to-end encrypted; enable <em>Direct-Only Mode</em> to strictly prohibit relays.</p>
+                    </div>
+                    <div class="pc-info-box">
+                        <h3>What stays on your device</h3>
+                        <p>Your shared Virtual File System (IndexedDB), QuickPad notes, CyberBoard tasks, transfer history, and user preferences are stored locally in this browser so reloads preserve your workspace.</p>
+                    </div>
+                    <div class="pc-info-box">
+                        <h3>What happens when a room closes</h3>
+                        <p>Closing the tab severs all WebRTC channels and wipes ephemeral ECDH session keys from RAM. Use <strong>Burn Server</strong> for an immediate full wipe of localStorage, sessionStorage, and all Local-Cast IndexedDB databases, or clear individual caches in the Storage Manager tab.</p>
+                    </div>
+                </div>
+            </div>
+
+            <div class="pc-tab-panel hidden" data-pc-panel="storage">
+                <div class="pc-storage-quota-card">
+                    <div class="pc-quota-head">
+                        <strong>Browser Storage Usage</strong>
+                        <button type="button" id="btn-pc-refresh-storage" class="hero-btn hero-btn-secondary">Refresh</button>
+                    </div>
+                    <div class="pc-quota-bar"><div id="storage-quota-bar-fill" class="pc-quota-fill" style="width: 0%;"></div></div>
+                    <div id="storage-quota-summary" class="pc-quota-summary">Calculating storage...</div>
+                </div>
+
+                <div class="pc-storage-rows">
+                    <div class="pc-storage-row">
+                        <div>
+                            <div class="pc-row-title">Shared Files (Local VFS in IndexedDB)</div>
+                            <div id="storage-vfs-usage" class="pc-row-meta">0 B</div>
+                        </div>
+                        <span class="pc-row-note">Managed in File Explorer</span>
+                    </div>
+                    <div class="pc-storage-row">
+                        <div>
+                            <div class="pc-row-title">Temporary Resumable Transfer Cache</div>
+                            <div id="storage-swarm-usage" class="pc-row-meta">0 B</div>
+                        </div>
+                        <button type="button" id="btn-pc-clear-swarm" class="hero-btn hero-btn-secondary">Clear Cache</button>
+                    </div>
+                    <div class="pc-storage-row">
+                        <div>
+                            <div class="pc-row-title">In-Memory RAM Seeder Cache</div>
+                            <div id="storage-seeder-usage" class="pc-row-meta">0 B</div>
+                        </div>
+                        <button type="button" id="btn-pc-clear-seeder" class="hero-btn hero-btn-secondary">Free RAM</button>
+                    </div>
+                    <div class="pc-storage-row">
+                        <div>
+                            <div class="pc-row-title">Preferences, Notes &amp; Transfer History (localStorage)</div>
+                            <div id="storage-localstorage-usage" class="pc-row-meta">0 B</div>
+                        </div>
+                        <button type="button" id="btn-pc-clear-history" class="hero-btn hero-btn-secondary">Clear History</button>
+                    </div>
+                    <div class="pc-storage-row">
+                        <div>
+                            <div class="pc-row-title">Local-Cast Offline App Cache (Service Worker)</div>
+                            <div id="storage-sw-caches" class="pc-row-meta">None</div>
+                        </div>
+                        <button type="button" id="btn-pc-clear-sw" class="hero-btn hero-btn-secondary">Clear App Cache</button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="pc-tab-panel hidden" data-pc-panel="network">
+                <div class="pc-info-grid">
+                    <div class="pc-info-box">
+                        <h3>External Infrastructure Used</h3>
+                        <ul class="pc-list">
+                            <li><strong>PeerJS Signaling (0.peerjs.com):</strong> Room handshake only — no file chunks pass through it.</li>
+                            <li><strong>Google STUN Servers:</strong> Helps discover public NAT endpoints for direct P2P.</li>
+                            <li><strong>Google Fonts:</strong> Loads Inter, Space Grotesk, and JetBrains Mono typography.</li>
+                        </ul>
+                    </div>
+                    <div class="pc-info-box">
+                        <h3>How Advertisements Work</h3>
+                        <p>Local-Cast displays non-intrusive placements from <strong>Affizy</strong> (Zone 1140), <strong>TinyAdz</strong> (corner unit), and our partner banner for <strong>Hatty's News</strong> (<code>hattynews.org</code>). Ad delivery is completely independent of your files, never accesses transfer contents or vaults, and blocking ads will not prevent file sharing from working.</p>
+                    </div>
+                </div>
+                <div class="pc-info-box" style="margin-top: 0.75rem;">
+                    <h3>On-Demand Optional Libraries (Not Loaded at Startup)</h3>
+                    <div id="privacy-lazy-libs-status" class="pc-libs-list"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- SETTINGS & NETWORK / TURN CONFIGURATION MODAL -->
+    <div id="settings-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title" style="z-index: 10016;">
+        <div class="modal-content card settings-modal-card">
+            <div class="pc-header">
+                <div>
+                    <h2 id="settings-modal-title">Settings &amp; Preferences</h2>
+                    <p class="pc-subtitle">Customize mode, device name, themes, memory limits, and optional TURN fallback.</p>
+                </div>
+                <button type="button" id="btn-close-settings" class="btn-icon btn-close-modal" title="Close Settings" aria-label="Close Settings">✕</button>
+            </div>
+
+            <div class="settings-grid">
+                <div class="settings-section">
+                    <h3>Interface &amp; Experience</h3>
+                    <label class="setting-field">
+                        <span>Interface Mode</span>
+                        <select id="setting-ui-mode" class="custom-input">
+                            <option value="simple">Simple Mode (Streamlined file sharing)</option>
+                            <option value="advanced">Advanced Mode (All tools, vaults, collaboration &amp; games)</option>
+                        </select>
+                    </label>
+                    <label class="setting-field">
+                        <span>Color Theme</span>
+                        <select id="setting-theme" class="custom-input">
+                            <option value="cyberpunk">Cyberpunk Pro (Dark — Default)</option>
+                            <option value="light">Clean Light (High Contrast)</option>
+                            <option value="synthwave">Synthwave Classic</option>
+                            <option value="matrix">Matrix Terminal</option>
+                            <option value="nightcity">Night City</option>
+                            <option value="bloodmoon">Blood Moon</option>
+                        </select>
+                    </label>
+                    <label class="setting-field">
+                        <span>Device Name (Shown to connected peers)</span>
+                        <input type="text" id="setting-device-name" class="custom-input" maxlength="32" placeholder="e.g. Work Laptop, Pixel 9" />
+                    </label>
+                    <label class="setting-field">
+                        <span>Startup Boot Animation</span>
+                        <select id="setting-boot-mode" class="custom-input">
+                            <option value="auto">Auto (First visit only; disabled for room links &amp; reduced motion)</option>
+                            <option value="skip">Always Skip</option>
+                            <option value="always">Always Show (Short)</option>
+                        </select>
+                    </label>
+                    <label class="setting-toggle">
+                        <input type="checkbox" id="setting-sound-enabled" />
+                        <span>Enable subtle notification sounds</span>
+                    </label>
+                </div>
+
+                <div class="settings-section">
+                    <h3>Performance, Memory &amp; Room Control</h3>
+                    <label class="setting-field">
+                        <span>RAM Seeder Cache Limit</span>
+                        <select id="setting-seeder-cache-mb" class="custom-input">
+                            <option value="50">50 MB (Low Memory / Mobile)</option>
+                            <option value="150">150 MB (Balanced Default)</option>
+                            <option value="300">300 MB (Desktop)</option>
+                            <option value="500">500 MB (High Throughput)</option>
+                        </select>
+                    </label>
+                    <label class="setting-field">
+                        <span>Custom Room Auto-Expiration (Host)</span>
+                        <select id="setting-room-expiry" class="custom-input">
+                            <option value="0">Never expire automatically</option>
+                            <option value="15">15 minutes</option>
+                            <option value="30">30 minutes</option>
+                            <option value="60">1 hour</option>
+                            <option value="180">3 hours</option>
+                        </select>
+                    </label>
+                    <label class="setting-toggle">
+                        <input type="checkbox" id="setting-stream-large" />
+                        <span>Stream large downloads (&gt; 32 MB) to browser storage to reduce RAM use</span>
+                    </label>
+
+                    <h3 style="margin-top: 1rem;">Network &amp; Optional TURN Relay</h3>
+                    <label class="setting-toggle">
+                        <input type="checkbox" id="setting-direct-only" />
+                        <span><strong>Direct-Only Mode (Strict Privacy):</strong> Disable TURN relays completely</span>
+                    </label>
+                    <label class="setting-field">
+                        <span>Optional TURN Relay URL (Fallback for strict firewalls/VPNs)</span>
+                        <input type="text" id="setting-turn-url" class="custom-input" placeholder="turn:relay.example.com:3478 or turns:..." autocomplete="off" />
+                    </label>
+                    <div class="settings-row-2">
+                        <label class="setting-field">
+                            <span>TURN Username</span>
+                            <input type="text" id="setting-turn-user" class="custom-input" placeholder="Optional" autocomplete="off" />
+                        </label>
+                        <label class="setting-field">
+                            <span>TURN Credential</span>
+                            <input type="password" id="setting-turn-pass" class="custom-input" placeholder="Optional" autocomplete="off" />
+                        </label>
+                    </div>
+                </div>
+            </div>
+
+            <div class="pc-footer-actions">
+                <button type="button" id="btn-open-storage-manager" class="hero-btn hero-btn-secondary">Open Storage Manager</button>
+                <button type="button" id="btn-save-settings" class="hero-btn hero-btn-primary">Save Settings</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- CONNECTION DIAGNOSTICS MODAL -->
+    <div id="diagnostics-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="diagnostics-modal-title" style="z-index: 10016;">
+        <div class="modal-content card diag-modal-card">
+            <div class="pc-header">
+                <div>
+                    <h2 id="diagnostics-modal-title">Connection Diagnostics</h2>
+                    <p class="pc-subtitle">Live WebRTC ICE route, direct vs. relayed status, quality metrics, and troubleshooting.</p>
+                </div>
+                <button type="button" id="btn-close-diagnostics" class="btn-icon btn-close-modal" title="Close Diagnostics" aria-label="Close Diagnostics">✕</button>
+            </div>
+
+            <div id="diag-error-explanation" class="diag-error-box hidden" role="alert"></div>
+
+            <div class="diag-stats-grid">
+                <div class="diag-stat-card">
+                    <span class="diag-stat-label">Route</span>
+                    <strong id="diag-transport-mode">Direct P2P Ready</strong>
+                </div>
+                <div class="diag-stat-card">
+                    <span class="diag-stat-label">Quality</span>
+                    <strong id="diag-quality">READY</strong>
+                </div>
+                <div class="diag-stat-card">
+                    <span class="diag-stat-label">Latency (RTT)</span>
+                    <strong id="diag-rtt">—</strong>
+                </div>
+                <div class="diag-stat-card">
+                    <span class="diag-stat-label">TURN Policy</span>
+                    <strong id="diag-turn-policy">STUN Direct</strong>
+                </div>
+            </div>
+
+            <div class="diag-traffic-line">Session P2P Traffic: <strong id="diag-traffic">0 B sent · 0 B received</strong></div>
+
+            <div class="diag-peers-section">
+                <h3>Active Peer Links</h3>
+                <div id="diag-peer-list" class="diag-peer-list">
+                    <div class="diag-empty">No active peer DataChannels yet.</div>
+                </div>
+            </div>
+
+            <div class="pc-footer-actions">
+                <button type="button" id="btn-diag-config-turn" class="hero-btn hero-btn-secondary">Configure TURN Relay</button>
+                <button type="button" id="btn-diag-refresh" class="hero-btn hero-btn-secondary">Refresh Stats</button>
+                <button type="button" id="btn-diag-retry" class="hero-btn hero-btn-primary">Retry Connection</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- TRANSFER HISTORY MODAL -->
+    <div id="transfer-history-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="transfer-history-title" style="z-index: 10016;">
+        <div class="modal-content card diag-modal-card">
+            <div class="pc-header">
+                <div>
+                    <h2 id="transfer-history-title">Transfer History</h2>
+                    <p class="pc-subtitle">Local log of verified, encrypted, failed, and canceled transfers stored only in this browser.</p>
+                </div>
+                <button type="button" id="btn-close-transfer-history" class="btn-icon btn-close-modal" title="Close Transfer History" aria-label="Close Transfer History">✕</button>
+            </div>
+            <div id="transfer-history-list" class="transfer-history-list">
+                <div class="empty-history-state">No file transfers recorded yet.</div>
+            </div>
+            <div class="pc-footer-actions">
+                <button type="button" id="btn-clear-transfer-history" class="hero-btn hero-btn-secondary">Clear History</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODULAR APPLICATION SCRIPTS (Static-hosting compatible, zero build step) -->
+    <script src="js/config.js?v=220"></script>
+    <script src="js/lazy-loader.js?v=220"></script>
+    <script src="js/encryption.js?v=220"></script>
+    <script src="js/settings.js?v=220"></script>
+    <script src="js/storage.js?v=220"></script>
+    <script src="js/network.js?v=220"></script>
+    <script src="js/transfers.js?v=220"></script>
+    <script src="js/swarm.js?v=220"></script>
+    <script src="js/vault.js?v=220"></script>
+    <script src="js/ads.js?v=220"></script>
+    <script src="js/privacy.js?v=220"></script>
+    <script src="js/ui.js?v=220"></script>
+    <script src="app.js?v=220"></script>
+    <script src="plugins.js?v=220"></script>
     <script>
         if ('serviceWorker' in navigator) {
             const registerSW = () => {
-                navigator.serviceWorker.register('./sw.js?v=210').then(reg => {
+                navigator.serviceWorker.register('./sw.js?v=220').then(reg => {
                     reg.update();
+                    if (reg.waiting && window.LocalCastUI) {
+                        window.LocalCastUI.showSwUpdateBanner(reg);
+                    }
+                    reg.addEventListener('updatefound', () => {
+                        const newWorker = reg.installing;
+                        if (!newWorker) return;
+                        newWorker.addEventListener('statechange', () => {
+                            if (newWorker.state === 'installed' && navigator.serviceWorker.controller && window.LocalCastUI) {
+                                window.LocalCastUI.showSwUpdateBanner(reg);
+                            }
+                        });
+                    });
                 }).catch(err => {
                     console.log('SW Registration failed: ', err);
                 });

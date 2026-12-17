@@ -1,6 +1,6 @@
-# 🌐 LOCAL-CAST v3.9 // Zero-Storage Decentralized WebOS & Swarm Network
+# 🌐 LOCAL-CAST v4.0 // Verified Peer-to-Peer File Sharing & Decentralized WebOS
 
-[![Version](https://img.shields.io/badge/Version-v3.9-39ff14.svg)](https://local-cast.org)
+[![Version](https://img.shields.io/badge/Version-v4.0-35E69B.svg)](https://local-cast.org)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 [![WebRTC](https://img.shields.io/badge/WebRTC-Peer--to--Peer-00f0ff.svg)](https://webrtc.org/)
 [![Cryptography](https://img.shields.io/badge/Crypto-AES--GCM--256%20%7C%20ECDH%20P--256-39ff14.svg)](https://developer.mozilla.org/en-US/docs/Web/API/Web_Crypto_API)
@@ -117,7 +117,7 @@ Built entirely with standard web primitives (WebRTC DataChannels, WebRTC MediaSt
 
 | Component | Implementation Details |
 | :--- | :--- |
-| **Release Version** | v3.9 (Vanity Room Codes, Timed/Counted Burn Protocol, `.lcroom` Snapshots, Inline PDF & Activity Feed) |
+| **Release Version** | v4.0 (Verified SHA-256 Transfers, State-Safe Decryption, Optional TURN Relay & Diagnostics, Privacy Center & Storage Manager, Lazy Loading, Simple/Advanced Modes, Modular Static Architecture) |
 | **Transport Layer** | WebRTC DataChannels (SCTP over DTLS/UDP) & MediaStreams (SRTP) |
 | **Network Topology** | P2P Swarm Mesh with deterministic initiator connection pairing & Host bitfield relay |
 | **Chunk Size** | 60 KB (`61440` bytes) application chunks with 2 MB pipelined buffer |
@@ -157,10 +157,30 @@ Built entirely with standard web primitives (WebRTC DataChannels, WebRTC MediaSt
    # Or using Node.js:
    # npx serve .
    ```
-3. Open your browser and navigate to:
+3. Run the automated regression test suite (Node.js 18+ + Chrome/Chromium + Playwright):
+   ```bash
+   node tests/regression/run-all.js
+   ```
+4. Open your browser and navigate to:
    ```text
    http://localhost:8888
    ```
+
+### Modular Static Architecture (`js/`)
+Local-Cast remains 100% static-hostable with zero build step required:
+* `js/config.js` — Centralized configuration, transfer states, pinned CDN dependencies
+* `js/lazy-loader.js` — On-demand loader for optional libraries (QRCode, Html5Qrcode, Chess.js, JSZip, JSNES, Three.js)
+* `js/encryption.js` — Incremental FIPS 180-4 SHA-256 hashing & chunk size verification
+* `js/settings.js` — User preferences (Simple/Advanced mode, themes, device name, boot mode, TURN & cache limits)
+* `js/storage.js` — Storage quota checks, OPFS streaming download writer, cache manager, forensic Burn Server purge
+* `js/network.js` — WebRTC ICE/TURN config, Direct vs. Relayed detection, connection diagnostics & room expiration
+* `js/transfers.js` — Transfer state machine, live speed sparkline graph, ETA & persistent transfer history
+* `js/swarm.js` — Verified `SwarmDownloader` with chunk validation, auto-retry, incremental SHA-256, and password-retry decryption
+* `js/vault.js` — Transactional vault-boundary rekeying with atomic rollback and burn-policy checks
+* `js/ads.js` — Non-duplicating advertisement manager (Affizy, Hatty's News, TinyAdz) with ad-blocker tolerance
+* `js/privacy.js` — Privacy Center & interactive Local Storage Manager
+* `js/ui.js` — Quick Transfer Hero, Settings, Diagnostics, Transfer History, and Service Worker update guard
+* `app.js` & `plugins.js` — Application orchestration, VFS, collaboration suites, and 3D/arcade plugins
 
 ### Option B: Static Cloud Deployment
 Because Local-Cast is 100% client-side, you can host it on any static hosting platform with zero configuration:
