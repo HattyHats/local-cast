@@ -5918,6 +5918,15 @@ body.ui-mode-advanced .conn-badge {
 }
 
 /* System Banners (Offline / SW Update) */
+.connection-help-copy {
+    flex: 1 1 21rem;
+    line-height: 1.45;
+}
+
+.connection-help-copy strong {
+    display: block;
+}
+
 .system-banner {
     display: flex;
     align-items: center;
@@ -7200,3 +7209,45 @@ body.theme-light .action-btn-burn {
         display: none !important;
     }
 }
+
+/* Invite and join UI: keep native focus indicators and fit short phone screens. */
+.invite-field-error { color: var(--text-main); font-size: 0.82rem; margin: 0; overflow-wrap: anywhere; }
+.invite-field-error:empty { display: none; }
+#hero-room-error { grid-column: 1 / -1; order: 3; width: 100%; }
+#guest-join-form { flex-wrap: wrap; }
+#guest-room-error { grid-column: 1 / -1; order: 3; width: 100%; }
+#qrcode { padding: 14px; }
+#qrcode:empty { display: none; }
+#share-modal .qr-container::after { display: none; }
+#share-modal .join-url { background: transparent; border: 0; }
+#share-modal .vanity-code-header { flex-wrap: wrap; }
+#share-modal #vanity-room-input { min-width: 0; }
+.room-qr-panel {
+    width: min(100%, 400px);
+    padding: clamp(0.8rem, 4vw, 2rem);
+    box-sizing: border-box;
+    max-height: calc(100vh - 3rem);
+    max-height: calc(100dvh - 3rem);
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    border-color: #39ff14;
+}
+.room-qr-panel > * { flex-shrink: 0; }
+#airgap-qr-display { background: #fff; padding: 14px; margin: 0 auto 1rem; }
+#room-qr-status:not(:empty) { margin: 0 0 0.75rem; }
+
+/* Guided send and receive sits alongside the existing explorer and tools. */
+.guide-steps { display: grid; gap: 0.45rem; margin: 0.7rem 0 0; padding-inline-start: 1.25rem; }
+.guide-steps li { padding-inline-start: 0.15rem; min-width: 0; }
+.guide-steps li::marker { color: var(--neon-blue); font-weight: 700; font-family: var(--font-mono); }
+.guide-steps strong { display: block; font-size: 0.84rem; }
+.guide-steps span, .guide-receive > p { display: block; color: var(--text-main); font-size: 0.82rem; line-height: 1.35; }
+.guide-receive { border-inline-start: 2px solid var(--neon-blue); padding: 0.5rem 0.75rem; margin: 0 0 0.65rem; }
+.guide-receive h3 { margin: 0 0 0.25rem; font-size: 1rem; }
+.guide-receive > p { margin: 0.2rem 0; }
+.guide-transfer { margin-top: 0.55rem; }
+.guide-transfer p { margin: 0; font-size: 0.85rem; overflow-wrap: anywhere; }
+.guide-transfer progress { display: block; width: 100%; height: 0.65rem; margin-top: 0.25rem; accent-color: var(--neon-blue); }
+.guide-transfer[hidden], .guide-transfer progress[hidden] { display: none; }

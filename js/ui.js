@@ -162,8 +162,8 @@
             direct: 'Direct Peer-to-Peer (STUN/Host)',
             relayed: 'Relayed via TURN Server',
             mixed: 'Mixed (Direct + Relayed)',
-            standby: 'Ready (Signaling Connected)',
-            'standby-direct': 'Ready (Direct-Only Mode)',
+            standby: 'Room service connected · no peer link',
+            'standby-direct': 'Direct only · no peer link',
             offline: snap.online ? 'Connecting / Offline' : 'Browser Offline (Local Mode)'
         };
         setText('diag-transport-mode', modeLabels[snap.mode] || snap.mode);
@@ -342,7 +342,7 @@
                 if (inp) inp.click();
             });
             heroDrop.addEventListener('keydown', (e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
+                if (e.target === heroDrop && (e.key === 'Enter' || e.key === ' ')) {
                     e.preventDefault();
                     const inp = document.getElementById('file-input');
                     if (inp) inp.click();
@@ -358,15 +358,10 @@
             heroReceiveForm.addEventListener('submit', (e) => {
                 e.preventDefault();
                 const raw = heroRoomInput ? heroRoomInput.value.trim() : '';
-                if (!raw) {
-                    if (typeof global.showToast === 'function') global.showToast('Enter a room code or paste an invite link.');
-                    if (heroRoomInput) heroRoomInput.focus();
-                    return;
-                }
                 if (typeof global.getRoomDestination === 'function') {
                     const dest = global.getRoomDestination(raw);
                     if (!dest) {
-                        if (typeof global.showToast === 'function') global.showToast('Enter a valid Room Code (min 3 characters) or ?room= link.');
+                        if (typeof global.showRoomInputError === 'function') global.showRoomInputError(heroRoomInput);
                         return;
                     }
                     window.location.href = dest;
@@ -374,11 +369,8 @@
             });
         }
         if (btnHeroScanQr) {
-            btnHeroScanQr.addEventListener('click', async () => {
-                const modal = document.getElementById('airgap-modal');
-                const scanBtn = document.getElementById('btn-airgap-scan');
-                if (modal) modal.classList.remove('hidden');
-                if (scanBtn) scanBtn.click();
+            btnHeroScanQr.addEventListener('click', () => {
+                if (typeof global.openRoomQrScanner === 'function') global.openRoomQrScanner(btnHeroScanQr);
             });
         }
 
@@ -457,14 +449,6 @@
             btnDismissUpdate.addEventListener('click', () => {
                 const banner = document.getElementById('sw-update-banner');
                 if (banner) banner.classList.add('hidden');
-            });
-        }
-
-        // Offline banner retry
-        const btnOfflineRetry = document.getElementById('btn-offline-retry');
-        if (btnOfflineRetry) {
-            btnOfflineRetry.addEventListener('click', () => {
-                if (global.LocalCastNetwork) global.LocalCastNetwork.triggerManualReconnect();
             });
         }
 

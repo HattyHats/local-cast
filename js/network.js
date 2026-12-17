@@ -9,6 +9,90 @@
     let roomExpiryTimer = null;
     let roomExpiresAt = null;
     let lastConnectionError = null;
+    let helpStage = '';
+    let helpStageStartedAt = 0;
+    let helpTimer = null;
+
+    // Connection help uses the actual app stage, not merely navigator.onLine
+    // or an open signaling socket (neither means a peer link is ready).
+    function reportConnectionStage(text) {
+        if (text !== helpStage) {
+            helpStage = text;
+            helpStageStartedAt = Date.now();
+            clearTimeout(helpTimer);
+            helpTimer = null;
+            if (/CONNECTING|RETRYING/.test(text)) helpTimer = setTimeout(renderConnectionHelp, 3000);
+        }
+        renderConnectionHelp();
+    }
+
+    function renderConnectionHelp() {
+        const panel = document.getElementById('connection-help');
+        if (!panel) return;
+        const titleEl = document.getElementById('connection-help-title');
+        const messageEl = document.getElementById('connection-help-message');
+        const action = document.getElementById('connection-help-action');
+        const retry = document.getElementById('connection-help-retry');
+        const type = lastConnectionError?.type;
+        const host = !!global.isHost;
+        const activePeer = getActiveDataConnections().length > 0;
+        let copy = null;
+        if (!navigator.onLine) {
+            // The existing offline banner gives the offline instruction.
+        } else if (helpStage === 'PASSWORD REQUIRED' || helpStage === 'NOT CONNECTED') {
+            // Follow the password prompt or the initial join form, not Retry.
+        } else if (helpStage === 'HOST NOT FOUND' || helpStage === 'INVALID ROOM CODE') {
+            copy = ['Can’t find that room', 'Ask the host to keep Local-Cast open and send a fresh invite link.', 'edit'];
+        } else if (helpStage === 'ROOM EXPIRED') {
+            copy = host
+                ? ['This room has expired', 'Start a fresh room, then share the new invite.', 'details', true]
+                : ['This room has expired', 'Ask the host to start a new room and send a fresh invite.', 'edit'];
+        } else if (helpStage === 'HOST DISCONNECTED') {
+            copy = ['The connection to the host ended', 'Ask the host to keep Local-Cast open, then try again. If the invite changed, enter the new one.', 'edit', true];
+        } else if (helpStage === 'PEERJS ERROR') {
+            copy = ['Local-Cast couldn’t load its connection tools', 'Check your internet connection, then reload this page when you’re ready.', 'details'];
+        } else if (['signaling-timeout', 'network', 'socket-error', 'socket-closed', 'server-error'].includes(type)) {
+            copy = ['The room connection service isn’t responding', host
+                ? 'Check your internet connection. Wait for Host Active before sharing a new invite.'
+                : 'Check your internet connection, then try again. If it still fails, try another network.', 'details', true];
+        } else if (helpStage === 'CONNECTION TIMED OUT' || helpStage === 'CONNECTION FAILED') {
+            copy = ['The devices couldn’t connect', 'Keep Local-Cast open on both devices. Try the same Wi-Fi, or open Connection details if it still fails.', 'details', true];
+        } else if ((helpStage === 'HOST OFFLINE' || helpStage === 'OFFLINE')) {
+            copy = ['The connection stopped', host
+                ? 'Check your internet connection and try again before sharing an invite.'
+                : 'Ask the host to check their room, then try again.', 'details', true];
+        } else if (Date.now() - helpStageStartedAt >= 3000 && /CONNECTING|RETRYING/.test(helpStage)) {
+            copy = helpStage === 'CONNECTING TO HOST...'
+                ? ['Still connecting to the host', 'Keep Local-Cast open on both devices. If it times out, try connecting them to the same Wi-Fi.', 'details']
+                : ['Still opening a connection', host
+                    ? 'Keep this page open. Wait for Host Active before sharing the invite.'
+                    : 'Keep this page open and check that your internet connection is working.', 'details'];
+        }
+
+        panel.classList.toggle('hidden', !copy);
+        if (!copy) return;
+        const [title, message, button, allowRetry] = copy;
+        if (titleEl.textContent !== title) titleEl.textContent = title;
+        if (messageEl.textContent !== message) messageEl.textContent = message;
+        const label = button === 'edit' ? 'Enter a new invite' : 'Connection details';
+        if (action.textContent !== label) action.textContent = label;
+        action.dataset.action = button;
+        retry.classList.toggle('hidden', !allowRetry || activePeer);
+    }
+
+    function bindConnectionHelp() {
+        document.getElementById('connection-help-retry')?.addEventListener('click', () => {
+            if (navigator.onLine && !getActiveDataConnections().length) triggerManualReconnect();
+        });
+        document.getElementById('connection-help-action')?.addEventListener('click', event => {
+            if (event.currentTarget.dataset.action === 'edit') {
+                global.focusGuestJoinInput?.();
+            } else {
+                global.LocalCastUI?.openDiagnosticsModal();
+            }
+        });
+        renderConnectionHelp();
+    }
     let lastDiagnosticsSnapshot = {
         connected: false,
         mode: 'offline',          // 'offline' | 'direct' | 'relayed' | 'mixed'
@@ -88,6 +172,7 @@
                         'Verify the host still has Local-Cast open and shows "HOST ACTIVE".'
                     ]
                 };
+            case 'signaling-timeout':
             case 'network':
             case 'socket-error':
             case 'socket-closed':
@@ -103,8 +188,8 @@
             case 'timeout':
             case 'ice-failed':
                 return {
-                    title: 'Direct Peer-to-Peer Connection Blocked',
-                    summary: 'The signaling handshake started, but a restrictive router, corporate firewall, symmetric NAT, mobile carrier, or VPN blocked the direct WebRTC path.',
+                    title: 'Devices Could Not Connect',
+                    summary: 'The room connection started, but the devices did not establish a link. Their network settings or an unavailable host may be involved.',
                     steps: hasTurn
                         ? [
                             'Check your configured TURN relay credentials in Settings → Network & TURN.',
@@ -152,12 +237,14 @@
             explanation: explainConnectionError(errType, { detail })
         };
         updateConnectionBadgesUI();
+        renderConnectionHelp();
         return lastConnectionError;
     }
 
     function clearConnectionError() {
         lastConnectionError = null;
         updateConnectionBadgesUI();
+        renderConnectionHelp();
     }
 
     function getActiveDataConnections() {
@@ -291,6 +378,7 @@
         };
 
         updateConnectionBadgesUI();
+        renderConnectionHelp();
         return lastDiagnosticsSnapshot;
     }
 
@@ -306,7 +394,7 @@
             offlineBanner.classList.toggle('hidden', navigator.onLine !== false);
         }
 
-        let badgeText = 'Direct P2P Ready';
+        let badgeText = 'No peer connected';
         let badgeClass = 'conn-badge conn-standby';
         if (!navigator.onLine) {
             badgeText = 'Offline (Local VFS Only)';
@@ -324,7 +412,7 @@
             badgeText = snap.lastError.explanation.title;
             badgeClass = 'conn-badge conn-error';
         } else if (snap.directOnly) {
-            badgeText = 'Direct-Only Ready';
+            badgeText = 'Direct only · no peer connected';
             badgeClass = 'conn-badge conn-standby';
         }
 
@@ -342,9 +430,9 @@
                 good: 'Good',
                 fair: 'Fair',
                 poor: 'Poor (Slow / Relayed)',
-                offline: snap.signalingOpen ? 'Ready' : (navigator.onLine ? 'Connecting...' : 'Offline')
+                offline: navigator.onLine ? 'No link yet' : 'Offline'
             };
-            heroQuality.textContent = qMap[snap.quality] || 'Ready';
+            heroQuality.textContent = qMap[snap.quality] || 'No link yet';
             heroQuality.dataset.quality = snap.quality;
         }
         if (heroPeerCount) {
@@ -436,16 +524,19 @@
 
     function startDiagnosticsPolling() {
         if (diagnosticsTimer) return;
+        bindConnectionHelp();
         diagnosticsTimer = setInterval(() => {
             inspectPeerConnections().catch(() => {});
         }, 2500);
         window.addEventListener('online', () => {
             updateConnectionBadgesUI();
+            renderConnectionHelp();
             if (typeof global.showToast === 'function') global.showToast('Back online — reconnecting peer mesh...');
             triggerManualReconnect();
         });
         window.addEventListener('offline', () => {
             updateConnectionBadgesUI();
+            renderConnectionHelp();
             if (typeof global.showToast === 'function') {
                 global.showToast('You are offline. Local file management stays available; peer transfers require network access.');
             }
@@ -458,6 +549,7 @@
         explainConnectionError,
         recordConnectionError,
         clearConnectionError,
+        reportConnectionStage,
         inspectPeerConnections,
         updateConnectionBadgesUI,
         setRoomExpiration,

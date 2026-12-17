@@ -9,7 +9,7 @@
         MANIFEST_VERSION: '4.0.0',
         ASSET_VERSION: 220,
         CACHE_PREFIX: 'localcast-',
-        CACHE_NAME: 'localcast-v220',
+        CACHE_NAME: 'localcast-v222',
 
         // Transfer & chunking parameters
         CHUNK_SIZE: 60 * 1024,              // 60 KB application chunks

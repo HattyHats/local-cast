@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'localcast-';
-const CACHE_NAME = 'localcast-v220';
+const CACHE_NAME = 'localcast-v222';
 
 // Core local shell + startup-only dependencies. Heavy optional libraries
 // (QRCode, Html5Qrcode, Chess, JSZip, JSNES, Three.js) load on demand via
@@ -88,7 +88,12 @@ self.addEventListener('fetch', (e) => {
                         req.onerror = () => reject(req.error);
                     });
                     const tx = db.transaction('shares', 'readwrite');
-                    tx.objectStore('shares').put(files, 'pending_files');
+                    const store = tx.objectStore('shares');
+                    const get = store.get('pending_batches');
+                    get.onsuccess = () => {
+                        const batches = Array.isArray(get.result) ? get.result : [];
+                        store.put([...batches, { id: crypto.randomUUID(), files }], 'pending_batches');
+                    };
                     await new Promise((resolve, reject) => {
                         tx.oncomplete = () => { db.close(); resolve(); };
                         tx.onerror = () => { db.close(); reject(tx.error); };

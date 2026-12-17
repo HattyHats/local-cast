@@ -165,6 +165,7 @@
     }
 
     function updateHeroActiveTransfers() {
+        if (typeof global.scheduleGuidedTransferProgress === 'function') global.scheduleGuidedTransferProgress();
         const el = document.getElementById('hero-active-transfers');
         if (!el) return;
         const map = global.activeTransfers || {};

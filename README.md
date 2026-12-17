@@ -15,6 +15,10 @@ Built entirely with standard web primitives (WebRTC DataChannels, WebRTC MediaSt
 
 ---
 
+## Guided transfers
+
+Start with **Send** to add files and get an invite, or **Receive** to join someone’s invite. Pairing and file arrival are shown separately. If a connection stalls, Local-Cast explains what to try next; the full diagnostics and Advanced view are still available.
+
 ## ⚡ Core Architectural Capabilities
 
 ### 🚀 1. Decentralized Swarm Torrents (P2P BitTorrent Mesh)
@@ -95,7 +99,7 @@ Built entirely with standard web primitives (WebRTC DataChannels, WebRTC MediaSt
 
 ### 📱 9. Mobile PWA & Native OS Share Target
 * **Progressive Web App (PWA):** Installable directly to iOS, Android, macOS, Windows, and Linux home screens.
-* **OS-Level Share Integration:** Select photos, videos, or documents directly from your mobile camera roll or file manager, tap "Share", and beam them straight into the Local-Cast network.
+* **OS-Level Share Integration:** On browsers that support the installed Web Share Target, send files from the system Share menu to your Local-Cast library. Multiple batches stay queued until the library saves them. If local storage is full, free some space and reopen Local-Cast to retry.
 * **Zero-Delay Touch Optimization:** Integrated `touch-action: manipulation` eliminating 300ms tap delays, fluid 3-column mobile file grids, iOS momentum scrolling, and viewport-safe dialogs.
 
 ### 📁 10. Native Folder Ingestion & Resumable Swarm Transfers (v3.1)

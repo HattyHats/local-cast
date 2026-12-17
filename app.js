@@ -1097,6 +1097,10 @@ if (btnMinimizeTransfers) {
 const activeTransfers = {};
 function cancelTransfer(id) {
     const t = activeTransfers[id];
+    if (t) t.cancelRequested = true;
+    if (t && t.directSender && t.directSender.open) {
+        safeSend(t.directSender, { type: 'DIRECT_SEND_CANCELED', id });
+    }
     if (typeof activeSwarmDownloads !== 'undefined' && activeSwarmDownloads && activeSwarmDownloads.has(id)) {
         const dl = activeSwarmDownloads.get(id);
         try { dl.abort({ userCanceled: true, clearCache: true }); } catch (e) {}
@@ -1125,12 +1129,22 @@ function cancelTransfer(id) {
     if (t) {
         setTimeout(() => {
             if (t.el && t.el.parentNode) t.el.parentNode.removeChild(t.el);
-            delete activeTransfers[id];
+            if (activeTransfers[id] === t) delete activeTransfers[id];
             if (Object.keys(activeTransfers).length === 0 && transferDashboard) {
                 transferDashboard.classList.add('hidden');
             }
             if (window.LocalCastTransfers) window.LocalCastTransfers.updateHeroActiveTransfers();
         }, 2500);
+    }
+}
+
+function receiveDirectCancel(conn, id) {
+    const incoming = incomingTransfers[id];
+    if (!incoming || incoming.connection !== conn || incoming.finalizing) return;
+    cancelTransfer(id);
+    if (!isHost && activePreviewFileId === id) {
+        document.getElementById('preview-loader-container')?.classList.add('hidden');
+        btnRequestFile?.classList.remove('hidden');
     }
 }
 
@@ -1333,6 +1347,7 @@ function updateTransferProgress(id, newBytesSent, totalSize, chunkIndex = null) 
     const percent = t.totalSize === 0 ? 100 : Math.min(100, (t.bytes / t.totalSize) * 100);
     if (t.progEl) t.progEl.style.width = percent + '%';
     updateInlineFileProgress(id, percent);
+    scheduleGuidedTransferProgress();
 
     // Illuminate chunk in visual bitfield matrix
     if (t.matrixTrack && chunkIndex !== null && t.totalChunks) {
@@ -1372,7 +1387,7 @@ function finishTransfer(id, meta = {}) {
         if (t.etaEl) t.etaEl.textContent = meta.verified ? 'Integrity verified' : 'Complete';
         setTimeout(() => {
             if (t.el && t.el.parentNode) t.el.parentNode.removeChild(t.el);
-            delete activeTransfers[id];
+            if (activeTransfers[id] === t) delete activeTransfers[id];
             if (Object.keys(activeTransfers).length === 0 && transferDashboard) {
                 transferDashboard.classList.add('hidden');
             }
@@ -1407,7 +1422,7 @@ function failTransfer(id, reason = 'FAILED') {
         }
         setTimeout(() => {
             if (t.el && t.el.parentNode) t.el.parentNode.removeChild(t.el);
-            delete activeTransfers[id];
+            if (activeTransfers[id] === t) delete activeTransfers[id];
             if (Object.keys(activeTransfers).length === 0 && transferDashboard) {
                 transferDashboard.classList.add('hidden');
             }
@@ -1723,8 +1738,10 @@ async function doSaveVFSToDB() {
     }
     try {
         await localforage.setItem("vfs_root", stripParents(vfs.root));
+        return true;
     } catch(e) {
         console.warn("doSaveVFSToDB error:", e);
+        return false;
     }
 }
 
@@ -1732,9 +1749,9 @@ async function saveVFSToDB(immediate = false) {
     if (!isHost) return;
     if (immediate) {
         if (saveVFSTimer) { clearTimeout(saveVFSTimer); saveVFSTimer = null; }
-        await doSaveVFSToDB();
+        const saved = await doSaveVFSToDB();
         resolveSaveVFSPending();
-        return;
+        return saved;
     }
     return new Promise(resolve => {
         saveVFSPendingResolvers.push(resolve);
@@ -2135,13 +2152,14 @@ async function renderHostQR(url, attempts = 0) {
     }
     if (typeof QRCode !== 'undefined') {
         try {
+            if (url !== lastHostQrUrl) return;
             qrcodeEl.innerHTML = '';
             new QRCode(qrcodeEl, {
                 text: url,
-                width: 130,
-                height: 130,
-                colorDark: "#00D9FF",
-                colorLight: "#080D16",
+                width: 144,
+                height: 144,
+                colorDark: "#000000",
+                colorLight: "#ffffff",
                 correctLevel: QRCode.CorrectLevel.L
             });
             if (qrPlaceholder) qrPlaceholder.classList.add('hidden');
@@ -2149,7 +2167,7 @@ async function renderHostQR(url, attempts = 0) {
             console.error("QR Render Error:", err);
         }
     } else if (attempts < 10) {
-        setTimeout(() => renderHostQR(url, attempts + 1), 250);
+        setTimeout(() => { if (url === lastHostQrUrl) renderHostQR(url, attempts + 1); }, 250);
     }
 }
 
@@ -2230,8 +2248,8 @@ function getHostShareUrl(peerId) {
 
 async function copyHostShareUrl(btn) {
     let url = (peer && peer.id) ? getHostShareUrl(peer.id) : '';
-    if (!url && joinUrl && joinUrl.textContent && /^https?:\/\//.test(joinUrl.textContent.trim())) {
-        url = joinUrl.textContent.trim();
+    if (!url && joinUrl && /^https?:\/\//.test(joinUrl.value.trim())) {
+        url = joinUrl.value.trim();
     }
     if (!url) {
         showToast('Room is still connecting — try Copy again in a moment.', 'warning');
@@ -2245,9 +2263,20 @@ async function copyHostShareUrl(btn) {
         temp.style.position = 'fixed';
         temp.style.opacity = '0';
         document.body.appendChild(temp);
+        const focused = document.activeElement;
         temp.select();
-        try { document.execCommand('copy'); } catch (copyErr) {}
-        document.body.removeChild(temp);
+        let copied = false;
+        try { copied = document.execCommand('copy'); } catch (copyErr) {}
+        temp.remove();
+        if (focused) focused.focus();
+        if (!copied) {
+            showToast('Could not copy automatically. Select and copy the invite link manually.', 'warning');
+            if (joinUrl && !shareModal.classList.contains('hidden')) {
+                joinUrl.focus();
+                joinUrl.select();
+            }
+            return;
+        }
     }
     if (btn) {
         btn.classList.add('copied');
@@ -2385,6 +2414,7 @@ function showClientView() {
     guestView.classList.add('hidden');
     if (hostView) hostView.classList.add('hidden');
     if (clientView) clientView.classList.remove('hidden');
+    renderGuidedGuestFiles();
     syncActiveViewAds();
     requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
 }
@@ -3402,6 +3432,79 @@ async function initiateCommLink(targetId, targetAlias = 'Peer', targetColor = 'v
     }
 }
 
+// Android/Chromium Share Target files stay queued until the host's local file
+// library has saved them. Stable row IDs make a retry after a reload harmless.
+async function importPendingShareFiles() {
+    const db = await new Promise((resolve, reject) => {
+        const req = indexedDB.open('LocalCastShareDB', 1);
+        req.onupgradeneeded = () => {
+            if (!req.result.objectStoreNames.contains('shares')) req.result.createObjectStore('shares');
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+    });
+    try {
+        const transactBatches = (transform, migrateLegacy = false) => new Promise((resolve, reject) => {
+            const tx = db.transaction('shares', 'readwrite');
+            const store = tx.objectStore('shares');
+            let result = [];
+            const get = store.get('pending_batches');
+            get.onsuccess = () => {
+                const batches = Array.isArray(get.result) ? get.result : [];
+                if (!migrateLegacy) {
+                    result = transform(batches);
+                    store.put(result, 'pending_batches');
+                    return;
+                }
+                const legacy = store.get('pending_files');
+                legacy.onsuccess = () => {
+                    if (Array.isArray(legacy.result) && legacy.result.length) {
+                        batches.push({ id: crypto.randomUUID(), files: legacy.result });
+                        store.delete('pending_files');
+                        store.put(batches, 'pending_batches');
+                    }
+                    result = batches;
+                };
+            };
+            tx.oncomplete = () => resolve(result);
+            tx.onabort = () => reject(tx.error);
+            tx.onerror = () => reject(tx.error);
+        });
+        const batches = await transactBatches(null, true);
+        if (!batches.length || !isHost) return;
+        const added = [];
+        for (const batch of batches) {
+            for (const [index, file] of (batch.files || []).entries()) {
+                if (!file || typeof file.arrayBuffer !== 'function') continue;
+                const id = 'share_' + batch.id + '_' + index;
+                if (vfs.findNode(id)) continue;
+                let thumbnail = null, sha256 = null;
+                try { thumbnail = await generateThumbnail(file); } catch (e) {}
+                try { sha256 = await computeSha256Hex(file); } catch (e) {}
+                added.push(vfs.addNode(vfs.root, {
+                    id, name: file.name || 'shared_file', type: 'file',
+                    size: file.size || 0, mime: file.type || 'application/octet-stream',
+                    fileObj: file, thumbnail, sha256, createdAt: Date.now()
+                }));
+            }
+        }
+        if (added.length && !await saveVFSToDB(true)) {
+            const addedIds = new Set(added.map(node => node.id));
+            vfs.root.children = vfs.root.children.filter(node => !addedIds.has(node.id));
+            renderHostExplorer();
+            showToast('Could not save shared files. They are still queued; free some storage and reopen Local-Cast.', 'warning');
+            return;
+        }
+        const finished = new Set(batches.map(batch => batch.id));
+        await transactBatches(current => current.filter(batch => !finished.has(batch.id)));
+        renderHostExplorer();
+        broadcastTree();
+        if (added.length) showToast(`Imported ${added.length} shared file(s)!`, 'success');
+    } finally {
+        db.close();
+    }
+}
+
 // --- HOST LOGIC ---
 async function initHost() {
     updateStatus('CONNECTING...', 'offline');
@@ -3453,55 +3556,10 @@ async function initHost() {
         console.warn("VFS restore warning:", e);
     }
 
-    // Consume any files queued via PWA Web Share Target (LocalCastShareDB)
     try {
-        const openReq = indexedDB.open('LocalCastShareDB', 1);
-        openReq.onupgradeneeded = (ev) => {
-            const db = ev.target.result;
-            if (!db.objectStoreNames.contains('shares')) {
-                db.createObjectStore('shares');
-            }
-        };
-        openReq.onsuccess = (ev) => {
-            const db = ev.target.result;
-            if (!db.objectStoreNames.contains('shares')) {
-                db.close();
-                return;
-            }
-            const tx = db.transaction('shares', 'readwrite');
-            const store = tx.objectStore('shares');
-            const getReq = store.get('pending_files');
-            getReq.onsuccess = async () => {
-                const files = getReq.result || [];
-                if (Array.isArray(files) && files.length > 0) {
-                    store.delete('pending_files');
-                    for (const f of files) {
-                        if (f) {
-                            let thumb = null;
-                            try { thumb = await generateThumbnail(f); } catch(err) {}
-                            vfs.addNode(vfs.root, {
-                                id: 'file_' + Math.random().toString(36).substr(2, 9),
-                                name: f.name || 'shared_file',
-                                type: 'file',
-                                size: f.size || 0,
-                                mime: f.type || 'application/octet-stream',
-                                fileObj: f,
-                                thumbnail: thumb,
-                                createdAt: Date.now()
-                            });
-                        }
-                    }
-                    saveVFSToDB();
-                    renderHostExplorer();
-                    broadcastTree();
-                    showToast(`Imported ${files.length} shared file(s)!`, 'success');
-                }
-            };
-            tx.oncomplete = () => db.close();
-            tx.onerror = () => db.close();
-        };
+        await importPendingShareFiles();
     } catch (e) {
-        console.warn("Share target check warning:", e);
+        console.warn('Share target import could not finish:', e);
     }
     
     try {
@@ -3659,6 +3717,7 @@ async function initHost() {
             if (isServerBurned) return;
             if (!peer || !peer.open) {
                 console.warn("Signaling broker handshake timeout, rotating ID...");
+                window.LocalCastNetwork?.recordConnectionError('signaling-timeout');
                 updateStatus('RECONNECTING...', 'offline');
                 setupHostPeer();
             }
@@ -3694,6 +3753,7 @@ async function initHost() {
                 updateStatus('RETRYING...', 'offline');
                 scheduleHostRestart(800);
             } else if (err.type === 'server-error' || err.type === 'socket-error' || err.type === 'network' || err.type === 'socket-closed') {
+                window.LocalCastNetwork?.recordConnectionError(err.type, err.message);
                 if (peer && !peer.destroyed && peer.id && typeof peer.reconnect === 'function' && peer.disconnected) {
                     updateStatus('RECONNECTING...', 'offline');
                     try { peer.reconnect(); } catch(e) { scheduleHostRestart(1500); }
@@ -3740,7 +3800,7 @@ async function initHost() {
                 renderHostQR(connectUrl);
             }
             if (joinInfo) joinInfo.classList.remove('hidden');
-            if (joinUrl) joinUrl.textContent = connectUrl;
+            if (joinUrl) joinUrl.value = connectUrl;
             const shareRoomCodeDisplay = document.getElementById('share-room-code-display');
             if (shareRoomCodeDisplay) shareRoomCodeDisplay.textContent = displayCode;
             const heroRoomDisplay = document.getElementById('hero-room-code-display');
@@ -4448,6 +4508,8 @@ async function initHost() {
                 generateZipBlob(conn).then(blob => {
                     sendFileInChunks(conn, 'zip-all', blob, 'local-cast-backup.zip', 'application/zip', 'ZIP_CHUNK');
                 });
+            } else if (data.type === 'DIRECT_SEND_CANCELED' && conn.isAuthenticated) {
+                receiveDirectCancel(conn, data.id);
             } else if (data.type === 'CLIENT_UPLOAD_CHUNK_START' && conn.isAuthenticated) {
                 if (peerRequiresE2EE(conn.peer) && data.e2ee !== true) {
                     conn.send({ type: 'ALERT', message: 'Encrypted upload required.' });
@@ -4469,6 +4531,7 @@ async function initHost() {
                     const totalChunks = Math.max(1, Number(data.totalChunks) || 1);
                     incomingTransfers[data.id] = {
                         peerId: conn.peer,
+                        connection: conn,
                         chunks: new Array(totalChunks),
                         receivedSet: new Set(),
                         received: 0,
@@ -5023,6 +5086,7 @@ function handleNuclearVote(folderId, peerId, pin) {
 
 function broadcastPeers() {
     if (!isHost) return;
+    renderGuidedSendPeers();
     const peers = connections.filter(c => c.open && c.profile && c.isAuthenticated).map(c => ({ id: c.peer, alias: c.profile.name, color: c.profile.color, avatar: c.profile.avatar }));
     const hostInfo = {
         id: (peer ? peer.id : 'host'),
@@ -5124,7 +5188,7 @@ function setupHostActions() {
                 const connectUrl = getHostShareUrl(peer.id);
                 renderHostQR(connectUrl);
                 if (joinInfo) joinInfo.classList.remove('hidden');
-                if (joinUrl) joinUrl.textContent = connectUrl;
+                if (joinUrl) joinUrl.value = connectUrl;
                 const shareRoomCodeDisplay = document.getElementById('share-room-code-display');
                 if (shareRoomCodeDisplay) shareRoomCodeDisplay.textContent = formatRoomDisplayCode(peer.id);
             } else {
@@ -5150,9 +5214,7 @@ function setupHostActions() {
 
     if (shareModal) {
         shareModal.addEventListener('click', (e) => {
-            if (e.target === shareModal) {
-                shareModal.classList.add('hidden');
-            }
+            if (e.target === shareModal) shareModal.classList.add('hidden');
         });
     }
 
@@ -5733,7 +5795,80 @@ function navigateHostExplorer(node, { returnFocusId = null } = {}) {
     renderHostExplorer();
 }
 
+// Presentation only: actual room content, auth state, and transfer records remain the source of truth.
+function guideText(id, text) {
+    const el = document.getElementById(id);
+    if (el && el.textContent !== text) el.textContent = text;
+}
+
+function renderGuidedSendFiles() {
+    const folder = vfs.currentDir || vfs.root;
+    const count = (folder.children || []).filter(item => !item.isHidden).length;
+    guideText('guide-send-files', count
+        ? `${count} ${count === 1 ? 'item' : 'items'} in the current folder.`
+        : 'Choose files, a folder, or drag them here.');
+}
+
+function renderGuidedSendPeers() {
+    const count = new Set(connections.filter(c => c.open && c.isAuthenticated).map(c => c.peer)).size;
+    guideText('guide-send-peers', count
+        ? `${count} ${count === 1 ? 'device' : 'devices'} joined. Wait for the recipient to finish.`
+        : 'Waiting for someone to join the room.');
+}
+
+function renderGuidedGuestFiles() {
+    if (!hostConnection || !hostConnection.open || !isClientAuthenticated) {
+        guideText('guide-receive-files', 'Waiting for room access and the host’s file list.');
+        return;
+    }
+    const count = clientCurrentDir?.children?.length || 0;
+    if (!clientCurrentDir) {
+        guideText('guide-receive-files', 'Joined. Waiting for the host’s file list.');
+    } else {
+        guideText('guide-receive-files', count
+            ? `Joined. ${count} ${count === 1 ? 'item' : 'items'} listed in this folder.`
+            : 'Joined. No items are listed in this folder yet.');
+    }
+}
+
+function scheduleGuidedTransferProgress() {
+    if (scheduleGuidedTransferProgress.frame) return;
+    scheduleGuidedTransferProgress.frame = requestAnimationFrame(() => {
+        scheduleGuidedTransferProgress.frame = 0;
+        const side = isHost ? 'send' : 'receive';
+        const box = document.getElementById(`guide-${side}-transfer`);
+        const progress = document.getElementById(`guide-${side}-progress`);
+        if (!box || !progress) return;
+        // Do not reveal potentially private names after a guest loses room access.
+        const list = (isHost || (hostConnection?.open && isClientAuthenticated))
+            ? Object.values(activeTransfers).filter(tx => !String(tx.id).startsWith('local_') && tx.type === (isHost ? 'upload' : 'download')).reverse()
+            : [];
+        const terminal = new Set(['complete', 'failed', 'canceled']);
+        const current = list.find(tx => !terminal.has(tx.state)) || list[0];
+        box.hidden = !current;
+        if (!current) {
+            guideText(`guide-${side}-transfer-status`, '');
+            progress.hidden = true;
+            return;
+        }
+        const labels = {
+            connecting: 'Connecting', sending: 'Sending', receiving: 'Receiving',
+            verifying: 'Verifying file', decrypting: 'Unlocking file',
+            awaiting_password: 'Password needed in the transfer panel',
+            ready_to_save: 'Ready to save in the transfer panel',
+            complete: isHost ? 'Send finished on this device' : 'File received by this browser',
+            canceled: 'Transfer canceled', failed: 'Transfer failed'
+        };
+        guideText(`guide-${side}-transfer-status`,
+            `${labels[current.state] || 'Transfer'}: ${current.name || 'file'}`);
+        const hasBytes = ['sending', 'receiving'].includes(current.state) && current.totalSize > 0;
+        progress.hidden = !hasBytes;
+        if (hasBytes) progress.value = Math.min(100, Math.floor(current.bytes * 100 / current.totalSize));
+    });
+}
+
 function renderHostExplorer() {
+    renderGuidedSendFiles();
     const hadGridFocus = !!hostExplorerGrid && hostExplorerGrid.contains(document.activeElement);
     const shouldRestoreFocus = hadGridFocus || (!!hostExplorerGrid && hostExplorerGrid.dataset.focusPending === '1');
     if (hostExplorerGrid) delete hostExplorerGrid.dataset.focusPending;
@@ -6303,6 +6438,8 @@ function closeGuestSessionModalsForLock() {
 
 function revokeGuestSessionAccess() {
     isClientAuthenticated = false;
+    renderGuidedGuestFiles();
+    scheduleGuidedTransferProgress();
     activePeers = {};
     pendingSwarmPeers.clear();
     swarmConnections.forEach(c => {
@@ -6430,6 +6567,7 @@ async function initClient() {
             if (isServerBurned) return;
             if (!peer || !peer.open) {
                 console.warn("Client signaling broker handshake timeout, retrying...");
+                window.LocalCastNetwork?.recordConnectionError('signaling-timeout');
                 updateStatus('RECONNECTING...', 'offline');
                 setupClientPeer();
             }
@@ -6480,6 +6618,7 @@ async function initClient() {
 
         peer.on('open', () => {
             clearTimeout(clientOpenTimeout);
+            window.LocalCastNetwork?.clearConnectionError();
             updateStatus('CONNECTING TO HOST...', 'offline');
             
             if (clientConnectionTimeout) clearTimeout(clientConnectionTimeout);
@@ -6681,10 +6820,13 @@ async function initClient() {
                 }
                 
                 renderClientExplorer();
+            } else if (data.type === 'DIRECT_SEND_CANCELED') {
+                receiveDirectCancel(hostConnection, data.id);
             } else if (data.type === 'FILE_CHUNK_START' || data.type === 'ZIP_CHUNK_START') {
                 if (peerRequiresE2EE(hostConnection.peer) && data.e2ee !== true) return;
                 const expectedSize = (typeof data.size === 'number' && data.size >= 0) ? data.size : (data.totalChunks * CHUNK_SIZE);
                 incomingTransfers[data.id] = {
+                    connection: hostConnection,
                     chunks: new Array(data.totalChunks),
                     receivedSet: new Set(),
                     received: 0,
@@ -7590,6 +7732,7 @@ function navigateClientExplorer(node, { returnFocusId = null } = {}) {
 }
 
 function renderClientExplorer() {
+    renderGuidedGuestFiles();
     if (!clientCurrentDir) return;
     const hadGridFocus = !!clientExplorerGrid && clientExplorerGrid.contains(document.activeElement);
     const shouldRestoreFocus = hadGridFocus || (!!clientExplorerGrid && clientExplorerGrid.dataset.focusPending === '1');
@@ -8062,6 +8205,9 @@ async function sendFileInChunks(conn, fileId, fileBlob, fileName, fileMime, type
     }
     conn.send({ type: typeStr + '_START', id: fileId, name: fileName, mime: fileMime, size: fileBlob.size, totalChunks, sha256: fileSha256, ...extraData, e2ee: true });
     createTransferItem(fileId, fileName, 'upload', { totalChunks, totalSize: fileBlob.size, initialState: 'sending' });
+    const transferItem = activeTransfers[fileId];
+    transferItem.directSender = conn;
+    const wasCanceled = () => transferItem.cancelRequested === true;
 
     const dc = conn.dataChannel || conn._dc;
     const HIGH_WATER_MARK = 2 * 1024 * 1024; // 2 MB pipelined buffer for maximum throughput
@@ -8088,6 +8234,7 @@ async function sendFileInChunks(conn, fileId, fileBlob, fileName, fileMime, type
     let nextChunkPromise = readSlice(0);
 
     for (let i = 0; i < totalChunks; i++) {
+        if (wasCanceled()) break;
         if (!conn.open || isServerBurned || (typeof isHost !== 'undefined' && isHost && !conn.isAuthenticated)) {
             console.warn("Connection closed or unauthorized during transfer, aborting:", fileId);
             failTransfer(fileId, 'DISCONNECTED');
@@ -8096,6 +8243,7 @@ async function sendFileInChunks(conn, fileId, fileBlob, fileName, fileMime, type
 
         // Wait for current chunk reading to complete
         const arrayBuffer = await nextChunkPromise;
+        if (wasCanceled()) break;
 
         // Pipeline: read ahead chunk i + 1 in parallel while transmitting chunk i
         if (i + 1 < totalChunks) {
@@ -8129,6 +8277,7 @@ async function sendFileInChunks(conn, fileId, fileBlob, fileName, fileMime, type
                     }
                 }, 40);
             });
+            if (wasCanceled()) break;
             if (!conn.open || isServerBurned || (typeof isHost !== 'undefined' && isHost && !conn.isAuthenticated)) {
                 failTransfer(fileId, 'DISCONNECTED');
                 break;
@@ -8137,6 +8286,7 @@ async function sendFileInChunks(conn, fileId, fileBlob, fileName, fileMime, type
 
         try {
             const encryptedChunk = await encryptE2EE(conn.peer, arrayBuffer);
+            if (wasCanceled()) break;
             if (!encryptedChunk) throw new Error('AES-GCM encryption failed');
             conn.send({ type: typeStr, id: fileId, index: i, chunk: encryptedChunk.data, iv: encryptedChunk.iv, e2ee: true });
             updateTransferProgress(fileId, arrayBuffer.byteLength, fileBlob.size);
@@ -8154,13 +8304,16 @@ async function sendFileInChunks(conn, fileId, fileBlob, fileName, fileMime, type
             console.warn("Chunk send error, retrying...", e);
             try {
                 await new Promise(r => setTimeout(r, 100));
+                if (wasCanceled()) break;
                 if (!conn.open || isServerBurned || (typeof isHost !== 'undefined' && isHost && !conn.isAuthenticated)) { failTransfer(fileId, 'ABORTED'); break; }
                 const retryChunk = await encryptE2EE(conn.peer, arrayBuffer);
+                if (wasCanceled()) break;
                 if (!retryChunk) throw new Error('AES-GCM encryption failed on retry');
                 conn.send({ type: typeStr, id: fileId, index: i, chunk: retryChunk.data, iv: retryChunk.iv, e2ee: true });
                 updateTransferProgress(fileId, arrayBuffer.byteLength, fileBlob.size);
                 if (i === totalChunks - 1) { finishTransfer(fileId); success = true; }
             } catch (err) {
+                if (wasCanceled()) break;
                 console.error("Unrecoverable chunk error", err);
                 failTransfer(fileId, 'FAILED');
                 break;
@@ -8173,6 +8326,7 @@ async function sendFileInChunks(conn, fileId, fileBlob, fileName, fileMime, type
             lastYieldTime = performance.now();
         }
     }
+    transferItem.directSender = null;
     if (success && conn && fileId) {
         // Count each completed outbound delivery. The receiver may acknowledge
         // it once; replaying the same acknowledgement is rejected by
@@ -8185,6 +8339,7 @@ async function sendFileInChunks(conn, fileId, fileBlob, fileName, fileMime, type
 
 function updateStatus(text, state) {
     if (isServerBurned || !statusText || !statusDot) return;
+    window.LocalCastNetwork?.reportConnectionStage(text);
     statusText.textContent = text;
     statusDot.className = `status-dot ${state}`;
     if (statusIndicator) {
@@ -9919,31 +10074,10 @@ async function initLogic() {
         console.warn("DB init warning:", e);
     }
     
-    // CHECK FOR PENDING MOBILE SHARED FILES (and report if OS Share Target save failed)
     if (urlParams && urlParams.get('share_error') === '1') {
         showToast('Shared files could not be saved locally (storage full or blocked). Try uploading manually.', 'warning');
     }
-    try {
-        const db = await new Promise((resolve, reject) => {
-            const req = indexedDB.open('LocalCastShareDB', 1);
-            req.onsuccess = () => resolve(req.result);
-            req.onerror = () => reject(req.error);
-            req.onupgradeneeded = () => { req.transaction.abort(); resolve(null); }; // DB doesn't exist
-        });
-        if (db) {
-            const tx = db.transaction('shares', 'readwrite');
-            const req = tx.objectStore('shares').get('pending_files');
-            req.onsuccess = () => {
-                const files = req.result;
-                if (files && files.length > 0) {
-                    showToast(`Intercepted ${files.length} file(s) from mobile Share menu!`);
-                    if (typeof processFiles === 'function') processFiles(files);
-                    tx.objectStore('shares').delete('pending_files');
-                }
-            };
-        }
-    } catch(e) { console.warn("No pending share files."); }
-    
+
     if (magicPeerId && magicFileId) {
         if (!localStorage.getItem('localcast_alias')) {
             showGuestOnboardingModal();
@@ -16248,6 +16382,12 @@ function startSwarmDownload(fileId) {
     const totalChunks = fileSize === 0 ? 1 : Math.max(1, Math.ceil(fileSize / CHUNK_SIZE));
     createTransferItem(fileId, node.name, 'download', { isSwarm: true, totalChunks, totalSize: fileSize, initialState: 'connecting' });
 
+    const resetDownloadButton = () => {
+        if (activePreviewFileId !== fileId) return;
+        document.getElementById('preview-loader-container')?.classList.add('hidden');
+        btnRequestFile?.classList.remove('hidden');
+    };
+
     const downloader = new SwarmDownloader({
         fileId,
         fileName: node.name,
@@ -16320,6 +16460,7 @@ function startSwarmDownload(fileId) {
                         if (typeof clearCachedTransfer === 'function') {
                             clearCachedTransfer(fileId, totalChunks);
                         }
+                        resetDownloadButton();
                     }
                 });
                 activeSwarmDownloads.delete(fileId);
@@ -16342,10 +16483,12 @@ function startSwarmDownload(fileId) {
         onError: (err) => {
             const msg = String(err || 'SWARM_FAILED');
             failTransfer(fileId, msg);
+            resetDownloadButton();
             showToast(`Transfer failed for "${node.name}": ${msg}`, 'error');
             activeSwarmDownloads.delete(fileId);
         },
         onCancel: () => {
+            resetDownloadButton();
             activeSwarmDownloads.delete(fileId);
         }
     });
@@ -18239,11 +18382,11 @@ window.addEventListener('beforeunload', () => {
 function openJoinRoomModal() {
     const modal = document.getElementById('join-room-modal');
     const inp = document.getElementById('join-room-code-input');
-    if (modal) modal.classList.remove('hidden');
     if (inp) {
         inp.value = '';
-        setTimeout(() => inp.focus(), 60);
+        clearRoomInputError(inp);
     }
+    if (modal) modal.classList.remove('hidden');
 }
 
 function closeJoinRoomModal() {
@@ -18252,11 +18395,31 @@ function closeJoinRoomModal() {
 }
 
 function getRoomDestination(inputValue) {
-    const raw = extractRoomParam(inputValue);
+    const text = typeof inputValue === 'string' ? inputValue.trim() : '';
+    if (!text) return '';
+    const raw = extractRoomParam(text);
+    // At the invite entry point, never silently turn punctuation or pasted
+    // non-invite URLs into a different room.
+    if (!/^[a-zA-Z0-9_-]{3,}$/.test(raw)) return '';
+    const prefix = raw.match(/^(lc_room_|host_|guest_|magic_)/i);
+    if ((!prefix && raw.length > 24) || (prefix && prefix[0].toLowerCase() === 'lc_room_' && raw.length > 32)) return '';
     const normalized = normalizeRoomPeerId(raw);
-    if (!raw || !normalized) return '';
-    const destParam = normalized.startsWith('lc_room_') ? formatRoomDisplayCode(normalized) : normalized;
-    return `${window.location.origin}${window.location.pathname}?room=${encodeURIComponent(destParam)}`;
+    return normalized ? getHostShareUrl(normalized) : '';
+}
+
+function showRoomInputError(input) {
+    const message = 'Enter a room code with at least 3 characters (letters, numbers, dashes or underscores), or paste a room invite link.';
+    if (!input) return;
+    const error = document.getElementById(input.getAttribute('aria-describedby'));
+    if (error) error.textContent = message;
+    input.setAttribute('aria-invalid', 'true');
+    input.focus();
+}
+
+function clearRoomInputError(input) {
+    const error = document.getElementById(input.getAttribute('aria-describedby'));
+    if (error) error.textContent = '';
+    input.removeAttribute('aria-invalid');
 }
 
 function submitJoinRoomModal() {
@@ -18264,7 +18427,7 @@ function submitJoinRoomModal() {
     if (!inp) return;
     const destination = getRoomDestination(inp.value);
     if (!destination) {
-        showToast('Enter a valid Room Code (min 3 letters/numbers) or ?room= invite link.');
+        showRoomInputError(inp);
         return;
     }
     closeJoinRoomModal();
@@ -18276,6 +18439,15 @@ const btnCloseJoinRoom = document.getElementById('btn-close-join-room');
 const btnCancelJoinRoom = document.getElementById('btn-cancel-join-room');
 const btnConfirmJoinRoom = document.getElementById('btn-confirm-join-room');
 const joinRoomCodeInput = document.getElementById('join-room-code-input');
+const joinRoomDialog = document.getElementById('join-room-modal');
+if (joinRoomDialog) {
+    joinRoomDialog.addEventListener('click', (event) => {
+        if (event.target === joinRoomDialog) closeJoinRoomModal();
+    });
+}
+for (const input of [joinRoomCodeInput, document.getElementById('guest-room-input'), document.getElementById('hero-room-code-input')]) {
+    if (input) input.addEventListener('input', () => clearRoomInputError(input));
+}
 
 if (btnJoinRoomHeader) {
     btnJoinRoomHeader.addEventListener('click', () => {
@@ -18304,8 +18476,7 @@ if (guestJoinForm) {
         e.preventDefault();
         const destination = getRoomDestination(guestRoomInput ? guestRoomInput.value : '');
         if (!destination) {
-            showToast('Enter a valid Room Code (min 3 letters/numbers) or ?room= invite link.');
-            if (guestRoomInput) guestRoomInput.focus();
+            showRoomInputError(guestRoomInput);
             return;
         }
         window.location.href = destination;
@@ -18314,14 +18485,8 @@ if (guestJoinForm) {
 
 if (btnGuestScan) {
     btnGuestScan.addEventListener('click', () => {
-        const modal = document.getElementById('airgap-modal');
-        const scanBtn = document.getElementById('btn-airgap-scan');
-        if (!modal || !scanBtn) {
-            showToast('QR scanner is not available. Enter the room code instead.');
-            return;
-        }
-        modal.classList.remove('hidden');
-        scanBtn.click();
+        if (typeof openRoomQrScanner === 'function') openRoomQrScanner(btnGuestScan);
+        else showToast('QR scanner is not available. Enter the room code instead.');
     });
 }
 

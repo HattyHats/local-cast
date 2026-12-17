@@ -8,126 +8,104 @@ const btnAirgapGenerate = document.getElementById('btn-airgap-generate');
 const btnAirgapScan = document.getElementById('btn-airgap-scan');
 const airgapScannerContainer = document.getElementById('airgap-scanner-container');
 const airgapQrDisplay = document.getElementById('airgap-qr-display');
+const roomQrStatus = document.getElementById('room-qr-status');
 let html5QrcodeScanner = null;
+let roomQrTask = 0;
+let pendingRoomScannerClear = Promise.resolve();
 
-if (btnAirgap) {
-    btnAirgap.addEventListener('click', () => {
-        airgapModal.classList.remove('hidden');
+function clearRoomQrContent() {
+    if (html5QrcodeScanner) {
+        const oldScanner = html5QrcodeScanner;
+        html5QrcodeScanner = null;
+        pendingRoomScannerClear = Promise.resolve().then(() => oldScanner.clear()).catch(() => {});
+    }
+    airgapScannerContainer.style.display = 'none';
+    airgapQrDisplay.style.display = 'none';
+    airgapQrDisplay.replaceChildren();
+    roomQrStatus.textContent = '';
+    return pendingRoomScannerClear;
+}
+
+function openRoomQrScanner(opener) {
+    opener.focus({ preventScroll: true });
+    airgapModal.classList.remove('hidden');
+    btnAirgapScan.click();
+}
+
+if (btnAirgap && airgapModal) {
+    const closeQr = () => {
+        airgapModal.classList.add('hidden');
+        roomQrTask += 1;
+        clearRoomQrContent();
+    };
+    btnAirgap.addEventListener('click', () => airgapModal.classList.remove('hidden'));
+    btnAirgapClose.addEventListener('click', closeQr);
+    airgapModal.addEventListener('click', event => { if (event.target === airgapModal) closeQr(); });
+
+    btnAirgapGenerate.addEventListener('click', async () => {
+        const task = ++roomQrTask;
+        await clearRoomQrContent();
+        if (task !== roomQrTask) return;
+        const myId = (typeof peer !== 'undefined' && peer) ? peer.id : '';
+        if (!myId) {
+            roomQrStatus.textContent = 'Your room is not ready yet. Try again when connected.';
+            return;
+        }
+        try {
+            if (typeof QRCode === 'undefined' && window.LocalCastLazyLoader) await window.LocalCastLazyLoader.load('qrcode');
+            if (task !== roomQrTask) return;
+            airgapQrDisplay.style.display = 'block';
+            new QRCode(airgapQrDisplay, {
+                text: getHostShareUrl(myId),
+                width: 168,
+                height: 168,
+                colorDark: "#000000",
+                colorLight: "#ffffff",
+                correctLevel: QRCode.CorrectLevel.L
+            });
+        } catch (err) {
+            if (task !== roomQrTask) return;
+            airgapQrDisplay.style.display = 'none';
+            roomQrStatus.textContent = 'Could not make a QR code. Use Share Room to copy the invite link.';
+        }
     });
 
-    if (btnAirgapClose) {
-        btnAirgapClose.addEventListener('click', () => {
-            if (airgapModal) airgapModal.classList.add('hidden');
-            if (html5QrcodeScanner) {
-                html5QrcodeScanner.clear().catch(() => {});
-                html5QrcodeScanner = null;
-            }
-            if (airgapScannerContainer) {
-                airgapScannerContainer.innerHTML = '';
-                airgapScannerContainer.style.display = 'none';
-            }
-            if (airgapQrDisplay) {
-                airgapQrDisplay.style.display = 'none';
-                airgapQrDisplay.innerHTML = '';
-            }
-        });
-    }
-
-    if (btnAirgapGenerate) {
-        btnAirgapGenerate.addEventListener('click', async () => {
-            if (html5QrcodeScanner) { html5QrcodeScanner.clear().catch(() => {}); html5QrcodeScanner = null; }
-            if (airgapScannerContainer) {
-                airgapScannerContainer.innerHTML = '';
-                airgapScannerContainer.style.display = 'none';
-            }
-            if (airgapQrDisplay) {
-                airgapQrDisplay.style.display = 'block';
-                airgapQrDisplay.innerHTML = '';
-            }
-
-            // Use the Host ID or current peer ID
-            const myId = (typeof peer !== 'undefined' && peer) ? peer.id : '';
-            if (!myId) {
-                if (typeof showToast === 'function') showToast('Peer not ready!', 'error');
-                return;
-            }
-
-            if (typeof QRCode === 'undefined' && window.LocalCastLazyLoader) {
-                try {
-                    await window.LocalCastLazyLoader.load('qrcode');
-                } catch (err) {
-                    return;
-                }
-            }
-            if (typeof QRCode === 'undefined') {
-                if (typeof showToast === 'function') showToast('QR library failed to load. Check connection and retry.', 'error');
-                return;
-            }
-            const payload = JSON.stringify({ action: 'airgap_connect', peerId: myId });
-            new QRCode(airgapQrDisplay, {
-                text: payload,
-                width: 250,
-                height: 250,
-                colorDark : "#000000",
-                colorLight : "#ffffff",
-                correctLevel : QRCode.CorrectLevel.L
-            });
-        });
-    }
-
-    if (btnAirgapScan) {
-        btnAirgapScan.addEventListener('click', async () => {
+    btnAirgapScan.addEventListener('click', async () => {
+        if (html5QrcodeScanner) return;
+        const task = ++roomQrTask;
+        await clearRoomQrContent();
+        if (task !== roomQrTask) return;
+        roomQrStatus.textContent = 'Loading QR scanner…';
+        try {
             if (typeof Html5QrcodeScanner === 'undefined' && window.LocalCastLazyLoader) {
-                if (typeof showToast === 'function') showToast('Loading QR scanner...');
+                await window.LocalCastLazyLoader.load('html5qrcode');
+            }
+            if (task !== roomQrTask) return;
+            airgapScannerContainer.replaceChildren();
+            airgapScannerContainer.style.display = 'block';
+            html5QrcodeScanner = new Html5QrcodeScanner("airgap-scanner-container", { fps: 10, qrbox: {width: 200, height: 200} }, false);
+            html5QrcodeScanner.render((decodedText) => {
+                if (task !== roomQrTask) return;
+                let candidate = decodedText;
                 try {
-                    await window.LocalCastLazyLoader.load('html5qrcode');
-                } catch (err) {
+                    const data = JSON.parse(decodedText);
+                    if (data && data.action === 'airgap_connect' && typeof data.peerId === 'string') candidate = data.peerId;
+                } catch (error) {}
+                const destination = getRoomDestination(candidate);
+                if (!destination) {
+                    roomQrStatus.textContent = 'That QR code is not a room invite. Try another code or enter the room code instead.';
                     return;
                 }
-            }
-            if (typeof Html5QrcodeScanner === 'undefined') {
-                if (typeof showToast === 'function') showToast('QR scanner library failed to load. Check connection and retry.', 'error');
-                return;
-            }
-            if (airgapQrDisplay) {
-                airgapQrDisplay.style.display = 'none';
-                airgapQrDisplay.innerHTML = '';
-            }
-            if (airgapScannerContainer) airgapScannerContainer.style.display = 'block';
-            if (!html5QrcodeScanner) {
-                html5QrcodeScanner = new Html5QrcodeScanner("airgap-scanner-container", { fps: 10, qrbox: {width: 200, height: 200} }, false);
-                html5QrcodeScanner.render((decodedText, decodedResult) => {
-                    let targetPeerId = null;
-                    try {
-                        const data = JSON.parse(decodedText);
-                        if (data && typeof data === 'object' && data.action === 'airgap_connect' && typeof data.peerId === 'string' && data.peerId.trim()) {
-                            targetPeerId = data.peerId.trim();
-                        }
-                    } catch (e) {}
-                    if (!targetPeerId) {
-                        try {
-                            const scannedUrl = new URL(decodedText, window.location.origin);
-                            targetPeerId = scannedUrl.searchParams.get('room');
-                        } catch (urlErr) {}
-                    }
-                    if (!targetPeerId && typeof decodedText === 'string') {
-                        const candidate = decodedText.trim();
-                        if (/^[a-zA-Z0-9_-]{3,40}$/.test(candidate)) {
-                            targetPeerId = candidate;
-                        }
-                    }
-                    if (targetPeerId) {
-                        html5QrcodeScanner.clear().catch(() => {});
-                        html5QrcodeScanner = null;
-                        airgapModal.classList.add('hidden');
-                        if (typeof setupClientPeer !== 'undefined') {
-                            window.location.href = window.location.origin + window.location.pathname + '?room=' + encodeURIComponent(targetPeerId);
-                        }
-                    }
-                }, (error) => {});
-            }
-        });
-    }
+                closeQr();
+                window.location.href = destination;
+            }, () => {});
+            roomQrStatus.textContent = '';
+        } catch (err) {
+            if (task !== roomQrTask) return;
+            clearRoomQrContent();
+            roomQrStatus.textContent = 'Could not load the QR scanner. Close this panel and enter the room code instead.';
+        }
+    });
 }
 
 // 2. Swarm Emulation (jsnes)
