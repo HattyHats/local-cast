@@ -752,6 +752,14 @@ header {
 
 .folder-icon { color: var(--neon-green); }
 .file-icon { color: var(--neon-blue); }
+.file-icon.type-image { color: var(--neon-green); }
+.file-icon.type-video { color: var(--neon-pink, var(--neon-purple)); }
+.file-icon.type-audio { color: var(--neon-purple); }
+.file-icon.type-pdf { color: var(--neon-red); }
+.file-icon.type-archive { color: var(--neon-yellow); }
+.file-icon.type-code { color: var(--neon-blue); }
+.file-icon.type-doc { color: #93c5fd; }
+.file-icon.type-sheet { color: #34d399; }
 
 .item-thumbnail {
     width: 44px;
@@ -788,6 +796,99 @@ header {
     font-size: 0.68rem;
     color: var(--text-dim);
     font-family: var(--font-mono);
+}
+
+/* Explorer quick filter row, result count, and filtered empty state */
+.explorer-subbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.5rem 1rem;
+}
+
+.explorer-filter-box {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    flex: 1 1 190px;
+    max-width: 280px;
+    min-width: 0;
+}
+
+.explorer-filter-box .explorer-filter-input,
+.explorer-filter-box .explorer-filter-input:focus {
+    width: 100% !important;
+    min-width: 0;
+    padding: 0.45rem 2rem 0.45rem 32px !important;
+    font-size: 0.8rem !important;
+}
+
+.explorer-filter-clear {
+    position: absolute;
+    right: 6px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 22px;
+    height: 22px;
+    border: 0;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--text-muted);
+    font-size: 0.7rem;
+    line-height: 1;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+}
+
+.explorer-filter-clear:hover,
+.explorer-filter-clear:focus-visible {
+    color: #fff;
+    background: rgba(255, 51, 102, 0.25);
+    outline: none;
+}
+
+.explorer-filter-clear.hidden {
+    display: none !important;
+}
+
+.explorer-count {
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    color: var(--text-dim);
+    white-space: nowrap;
+}
+
+.explorer-count.hidden {
+    display: none !important;
+}
+
+.explorer-empty-state {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 1.25rem 1rem;
+    color: var(--text-muted);
+    text-align: center;
+}
+
+.explorer-empty-state p {
+    margin: 0;
+    color: var(--text-muted);
+}
+
+.explorer-clear-empty-btn {
+    width: auto;
+    padding: 0.4rem 0.9rem;
+    font-size: 0.75rem;
+    background: transparent;
+    border: 1px solid var(--neon-blue);
+    color: var(--neon-blue);
 }
 
 /* List View */
@@ -1071,6 +1172,123 @@ header {
     stroke-linejoin: round;
     display: block;
     pointer-events: none;
+}
+
+/* --- KEYBOARD SHORTCUTS MODAL --- */
+.shortcuts-modal-content {
+    max-width: 720px;
+    width: 100%;
+    text-align: left;
+    padding: 1.5rem;
+    gap: 1rem;
+}
+
+.shortcuts-heading {
+    padding-right: 2.25rem;
+}
+
+.shortcuts-heading h2 {
+    margin: 0 0 0.35rem 0;
+    font-size: 1.1rem;
+    letter-spacing: 1.5px;
+}
+
+.shortcuts-subtitle {
+    margin: 0;
+    color: var(--text-muted);
+    font-size: 0.8rem;
+    line-height: 1.5;
+}
+
+.shortcuts-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1rem 1.25rem;
+}
+
+.shortcut-group {
+    min-width: 0;
+    background: rgba(255, 255, 255, 0.025);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    padding: 0.85rem 0.9rem;
+}
+
+.shortcut-group h3 {
+    margin: 0 0 0.55rem 0;
+    padding-bottom: 0.4rem;
+    border-bottom: 1px solid var(--border-color);
+    color: var(--neon-green);
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    letter-spacing: 1.2px;
+    text-transform: uppercase;
+}
+
+.shortcut-group dl {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.shortcut-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem;
+    flex-wrap: wrap;
+}
+
+.shortcut-row dt {
+    flex: 1 1 130px;
+    min-width: 0;
+    font-size: 0.78rem;
+    color: var(--text-main);
+    line-height: 1.35;
+}
+
+.shortcut-row dd {
+    margin: 0;
+    min-width: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 0.28rem;
+    color: var(--text-muted);
+    font-size: 0.7rem;
+    font-family: var(--font-mono);
+}
+
+.shortcuts-modal-content kbd {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.5em;
+    padding: 0.18rem 0.42rem;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    border-bottom-width: 2px;
+    border-radius: 5px;
+    background: rgba(255, 255, 255, 0.07);
+    color: var(--text-main);
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    line-height: 1.15;
+    white-space: nowrap;
+}
+
+.shortcuts-modal-content .modal-actions {
+    margin-top: 0;
+}
+
+@media (max-width: 600px) {
+    .shortcuts-modal-content {
+        padding: 1.15rem;
+    }
+    .shortcuts-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
 }
 
 /* --- CUSTOM CYBER DIALOG SYSTEM (Replacing native alerts/prompts/confirms) --- */
@@ -4689,6 +4907,21 @@ button, .file-item, .custom-btn, .header-btn {
     .item-actions {
         width: 34px;
         height: 34px;
+    }
+    /* No hover on touch screens: keep the multi-select checkbox visible and easy to tap. */
+    .item-select-checkbox {
+        opacity: 1;
+        width: 28px;
+        height: 28px;
+        top: 6px;
+        right: 6px;
+        border-width: 2px;
+        border-color: rgba(255, 255, 255, 0.55);
+        background: rgba(10, 14, 28, 0.85);
+    }
+    .item-select-checkbox svg {
+        width: 16px;
+        height: 16px;
     }
     .context-item {
         min-height: 44px;

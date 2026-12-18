@@ -27,7 +27,17 @@
         setVal('setting-device-name', s.deviceName || (localStorage.getItem('localcast_alias') || ''));
         setVal('setting-boot-mode', s.bootMode || 'auto');
         setChk('setting-sound-enabled', s.soundEnabled !== false);
-        setVal('setting-seeder-cache-mb', String(s.maxSeederCacheMB || 150));
+        const seederSel = document.getElementById('setting-seeder-cache-mb');
+        if (seederSel) {
+            const seederVal = String(s.maxSeederCacheMB || 150);
+            if (!Array.from(seederSel.options).some((opt) => opt.value === seederVal)) {
+                const customOpt = document.createElement('option');
+                customOpt.value = seederVal;
+                customOpt.textContent = `${seederVal} MB (Custom)`;
+                seederSel.appendChild(customOpt);
+            }
+            seederSel.value = seederVal;
+        }
         setVal('setting-room-expiry', String(s.roomExpiryMinutes || 0));
         setChk('setting-stream-large', s.streamLargeDownloads !== false);
         setChk('setting-direct-only', !!s.directOnly);
@@ -116,8 +126,10 @@
                     });
                 } catch (e) {}
             }
-            updateDeviceNameDisplay(deviceName);
+        } else {
+            global.guestAlias = '';
         }
+        updateDeviceNameDisplay(deviceName);
 
         // Update room expiration timer if host
         if (global.LocalCastNetwork && typeof global.isHost !== 'undefined' && global.isHost) {

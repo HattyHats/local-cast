@@ -628,7 +628,12 @@
             }
 
             // CRITICAL FIX (Issue 1): Strictly verify SHA-256 checksum when expected checksum is known!
-            if (this.expectedSha256 && this.verifiedSha256 && this.verifiedSha256 !== this.expectedSha256) {
+            if (this.expectedSha256 && !this.verifiedSha256) {
+                this.isVerifying = false;
+                this.fail('CHECKSUM_UNAVAILABLE');
+                return;
+            }
+            if (this.expectedSha256 && this.verifiedSha256 !== this.expectedSha256) {
                 this.isVerifying = false;
                 if (typeof global.clearCachedTransfer === 'function') {
                     await global.clearCachedTransfer(this.fileId, this.totalChunks).catch(() => {});
@@ -661,7 +666,7 @@
             if (this.onComplete && !this.aborted) {
                 try {
                     await this.onComplete(fullBlob, {
-                        verified: true,
+                        verified: !!this.expectedSha256,
                         sha256: this.verifiedSha256,
                         size: fullBlob.size
                     });
@@ -732,6 +737,7 @@
         iv,
         cachedPassword = null,
         sha256 = null,
+        verified = false,
         totalChunks = 1,
         onDecrypted = null,
         onCancel = null
@@ -766,7 +772,7 @@
                                 direction: 'download',
                                 state: 'canceled',
                                 encrypted: true,
-                                verified: true,
+                                verified,
                                 sha256,
                                 reason: 'Password entry canceled'
                             });
@@ -786,7 +792,7 @@
                     const decryptedBuffer = await global.decryptFile(buffer, attemptPassword, salt, iv);
                     const decryptedBlob = new Blob([decryptedBuffer], { type: fileMime || 'application/octet-stream' });
 
-                    updateState('ready_to_save', 'Decrypted & verified', {
+                    updateState('ready_to_save', verified ? 'Decrypted & verified' : 'Decrypted', {
                         onSave: () => {
                             if (typeof global.triggerDownload === 'function') {
                                 global.triggerDownload(decryptedBlob, fileName, fileMime, fileId);
@@ -795,7 +801,7 @@
                     });
 
                     if (typeof onDecrypted === 'function') {
-                        await onDecrypted(decryptedBlob, { sha256, verified: true });
+                        await onDecrypted(decryptedBlob, { sha256, verified });
                     }
                     return true;
                 } catch (err) {
@@ -822,7 +828,7 @@
                                 direction: 'download',
                                 state: 'failed',
                                 encrypted: true,
-                                verified: true,
+                                verified,
                                 sha256,
                                 reason: lastError
                             });

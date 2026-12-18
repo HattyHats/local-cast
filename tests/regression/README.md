@@ -21,7 +21,10 @@ package, or from a sibling `node_modules` folder. They use Google Chrome when
 it is installed. Otherwise, Playwright uses its own browser.
 
 The Python test downloads Pyodide and the guest-delete test uses the PeerJS
-signaling broker, so both need internet access.
+signaling broker by default. Set LOCALCAST_LOCAL_RTC=1 to run guest deletion
+over a real local data channel with test signaling. The rtc-transfer test
+always uses this local setup. It covers chat and byte-for-byte downloads
+without exercising PeerJS or an external relay. Python still requires Pyodide.
 
 ## Run all tests
 

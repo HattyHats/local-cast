@@ -32,6 +32,8 @@ const { chromium } = loadPlaywright();
 
 const CHROME_CANDIDATES = [
     process.env.CHROME_PATH,
+    ...[process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA]
+        .filter(Boolean).map(root => path.join(root, 'Google/Chrome/Application/chrome.exe')),
     '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
     '/usr/bin/google-chrome',
     '/usr/bin/chromium',
@@ -97,10 +99,9 @@ function finishAndExit(checks, closeOutcome) {
 }
 
 async function boot(page) {
-    await page.waitForTimeout(400);
-    if (await page.locator('#boot-sequence').isVisible().catch(() => false)) {
-        await page.click('#btn-skip-boot');
-    }
+    // The intro can fade out between Playwright's visibility check and click.
+    await page.evaluate(() => document.querySelector('#boot-sequence:not(.inactive) #btn-skip-boot')?.click());
+    await page.locator('#boot-sequence').waitFor({ state: 'hidden', timeout: 5000 });
 }
 
 function createChecks() {

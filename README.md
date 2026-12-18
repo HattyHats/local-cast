@@ -167,7 +167,7 @@ Start with **Send** to add files and get an invite, or **Receive** to join someo
    ```
 4. Open your browser and navigate to:
    ```text
-   http://localhost:8888
+   http://127.0.0.1:8888
    ```
 
 ### Modular Static Architecture (`js/`)
@@ -176,6 +176,7 @@ Local-Cast remains 100% static-hostable with zero build step required:
 * `js/lazy-loader.js` — On-demand loader for optional libraries (QRCode, Html5Qrcode, Chess.js, JSZip, JSNES, Three.js)
 * `js/encryption.js` — Incremental FIPS 180-4 SHA-256 hashing & chunk size verification
 * `js/settings.js` — User preferences (Simple/Advanced mode, themes, device name, boot mode, TURN & cache limits)
+* `js/archive.js` - Offline ZIP32 export when JSZip cannot load
 * `js/storage.js` — Storage quota checks, OPFS streaming download writer, cache manager, forensic Burn Server purge
 * `js/network.js` — WebRTC ICE/TURN config, Direct vs. Relayed detection, connection diagnostics & room expiration
 * `js/transfers.js` — Transfer state machine, live speed sparkline graph, ETA & persistent transfer history
@@ -184,7 +185,10 @@ Local-Cast remains 100% static-hostable with zero build step required:
 * `js/ads.js` — Non-duplicating advertisement manager (Affizy, Hatty's News, TinyAdz) with ad-blocker tolerance
 * `js/privacy.js` — Privacy Center & interactive Local Storage Manager
 * `js/ui.js` — Quick Transfer Hero, Settings, Diagnostics, Transfer History, and Service Worker update guard
-* `app.js` & `plugins.js` — Application orchestration, VFS, collaboration suites, and 3D/arcade plugins
+* `js/shortcuts.js` — Keyboard shortcut help panel (`?`) and folder-filter focus shortcut (`/`)
+* `js/explorer.js` — Host and guest file explorer rendering, quick folder filter, sorting, file-kind icons, size/folder counts, breadcrumbs, and explorer keyboard/selection accessibility
+* Feature modules (classic shared-scope scripts loaded before `app.js`): `js/voice-masking.js`, `js/markdown.js`, `js/whiteboard.js`, `js/screen-intercom.js`, `js/privacy-inspector.js`, `js/themes.js`, `js/background-animation.js`, `js/cli.js`, `js/jukebox.js`, `js/arcade.js`, `js/code-runner.js`, `js/watch-party.js`, `js/cyberboard.js`
+* `app.js` & `plugins.js` — Application orchestration, VFS, and 3D/arcade plugins
 
 ### Option B: Static Cloud Deployment
 Because Local-Cast is 100% client-side, you can host it on any static hosting platform with zero configuration:
@@ -211,12 +215,19 @@ Vault passwords and the host session password are kept in this browser's Indexed
 
 ## 💡 Keyboard Shortcuts & Pro Tips
 
+* **`?`** — Open or close the in-app keyboard shortcut help panel from anywhere outside a text field.
+* **`/`** — Jump to the folder filter box in the active explorer. Use it to narrow the current folder by name; <kbd>Esc</kbd> clears the filter.
+* **Explorer File Filter & Sort** — Sort by name, type, size, newest or oldest (your choice is saved), see file sizes and type icons, and filter the current folder without leaving it.
+* **Explorer Keyboard Navigation** — Arrow keys move focus, <kbd>Home</kbd>/<kbd>End</kbd> jump to the first or last item, <kbd>Enter</kbd> opens, <kbd>Space</kbd> selects, and <kbd>Shift+F10</kbd> (or the Menu key) opens the item action menu.
 * **`/deaddrop`** — Type into the host search bar to reveal all concealed Dead Drop folders.
 * **`Enter` Key** — Quickly submits passwords in Vault prompts, Nuclear PIN dialogs, and voting authorization screens.
 * **Right-Click Context Menu** — Right-click any file or folder to access quick actions: *Make Nuclear Vault*, *Toggle Dead Drop*, *Set Honey-Pot*, *Burn on Download*, *Move*, or *Delete*.
 * **Multi-File Selection** — Hold <kbd>Ctrl</kbd> / <kbd>Cmd</kbd> and click to toggle multiple files; hold <kbd>Shift</kbd> to select a range of files. Use the floating bottom bar to batch move, delete, or zip.
 * **Whiteboard Navigation** — Hold <kbd>Spacebar</kbd> to pan the canvas; scroll mouse wheel to zoom in/out; press <kbd>+</kbd>/<kbd>=</kbd> to zoom in, <kbd>-</kbd>/<kbd>_</kbd> to zoom out, and <kbd>0</kbd> to reset zoom to 100%.
 * **Whiteboard History** — <kbd>Ctrl+Z</kbd> / <kbd>Cmd+Z</kbd> to undo, <kbd>Ctrl+Y</kbd> / <kbd>Cmd+Shift+Z</kbd> to redo.
+* **CLI Terminal** — Press <kbd>`</kbd> or <kbd>~</kbd> (outside a text field) to toggle the terminal.
+* **QuickPad** — <kbd>Tab</kbd> / <kbd>Shift+Tab</kbd> indent or outdent code; <kbd>Ctrl+Enter</kbd> / <kbd>Cmd+Enter</kbd> runs the active tab.
+* **Pong (Arcade)** — <kbd>↑</kbd>/<kbd>W</kbd> and <kbd>↓</kbd>/<kbd>S</kbd> move your paddle.
 * **Burn Server** — Click the red **BURN SERVER** button in the Host Server Actions panel for instantaneous zero-trace cryptographic purging of all keys, channels, and IndexedDB caches.
 
 ---

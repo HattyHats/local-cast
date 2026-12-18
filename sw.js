@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'localcast-';
-const CACHE_NAME = 'localcast-v222';
+const CACHE_NAME = 'localcast-v226';
 
 // Core local shell + startup-only dependencies. Heavy optional libraries
 // (QRCode, Html5Qrcode, Chess, JSZip, JSNES, Three.js) load on demand via
@@ -12,6 +12,7 @@ const ASSETS = [
     './js/lazy-loader.js',
     './js/encryption.js',
     './js/settings.js',
+    './js/archive.js',
     './js/storage.js',
     './js/network.js',
     './js/transfers.js',
@@ -20,7 +21,22 @@ const ASSETS = [
     './js/ads.js',
     './js/privacy.js',
     './js/ui.js',
+    './js/voice-masking.js',
+    './js/markdown.js',
+    './js/whiteboard.js',
+    './js/screen-intercom.js',
+    './js/privacy-inspector.js',
+    './js/themes.js',
+    './js/background-animation.js',
+    './js/cli.js',
+    './js/jukebox.js',
+    './js/arcade.js',
+    './js/code-runner.js',
+    './js/watch-party.js',
+    './js/cyberboard.js',
+    './js/explorer.js',
     './app.js',
+    './js/shortcuts.js',
     './plugins.js',
     './manifest.json',
     './hat-logo.png',
@@ -40,12 +56,8 @@ self.addEventListener('install', (e) => {
             const cdnAssets = ASSETS.filter((a) => !a.startsWith('.'));
             // Bypass the HTTP cache so an install never snapshots a stale shell.
             const localRequests = localAssets.map((url) => new Request(url, { cache: 'no-store' }));
-            const localResults = await Promise.allSettled(localRequests.map((req) => cache.add(req)));
-            localResults.forEach((result, i) => {
-                if (result.status === 'rejected') {
-                    console.warn('SW local pre-cache skipped:', localAssets[i], result.reason);
-                }
-            });
+            // An incomplete shell must never replace a working offline installation.
+            await cache.addAll(localRequests);
             await Promise.allSettled(cdnAssets.map((url) => cache.add(url)));
         }).then(() => {
             // Only skipWaiting immediately if there is no active controller yet (first install).

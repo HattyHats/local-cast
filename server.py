@@ -1,5 +1,4 @@
 import http.server
-import socketserver
 import urllib.parse
 import sys
 
@@ -22,8 +21,8 @@ class CustomHandler(http.server.SimpleHTTPRequestHandler):
             return
         super().do_GET()
 
-socketserver.TCPServer.allow_reuse_address = True
-with socketserver.TCPServer(("", PORT), CustomHandler) as httpd:
-    print(f"Serving Local-Cast at http://localhost:{PORT}")
+HOST = sys.argv[2] if len(sys.argv) > 2 else "127.0.0.1"
+with http.server.ThreadingHTTPServer((HOST, PORT), CustomHandler) as httpd:
+    print(f"Serving Local-Cast at http://{HOST}:{PORT}")
     sys.stdout.flush()
     httpd.serve_forever()

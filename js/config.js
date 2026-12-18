@@ -7,9 +7,9 @@
     const LC_CONFIG = {
         VERSION: '4.0',
         MANIFEST_VERSION: '4.0.0',
-        ASSET_VERSION: 220,
+        ASSET_VERSION: 226,
         CACHE_PREFIX: 'localcast-',
-        CACHE_NAME: 'localcast-v222',
+        CACHE_NAME: 'localcast-v226',
 
         // Transfer & chunking parameters
         CHUNK_SIZE: 60 * 1024,              // 60 KB application chunks

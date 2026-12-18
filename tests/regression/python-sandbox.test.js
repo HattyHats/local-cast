@@ -20,7 +20,7 @@ const { launchBrowser, appUrl, boot, createChecks, realPageErrors } = require('.
         await page.waitForSelector('#host-view:not(.hidden)');
         await page.waitForTimeout(1200);
 
-        await page.click('#btn-live-scratchpad');
+        await page.evaluate(() => window.openQuickPadModal());
         await page.waitForSelector('#scratchpad-modal:not(.hidden)');
 
         const code = [

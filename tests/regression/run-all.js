@@ -100,7 +100,7 @@ function runTest(file, env) {
 
     const port = await getFreePort();
     const url = `http://127.0.0.1:${port}/index.html`;
-    const python = process.env.PYTHON || 'python3';
+    const python = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
     const server = spawn(python, ['server.py', String(port), '127.0.0.1'], {
         cwd: PROJECT_ROOT,
         stdio: ['ignore', serverLogFd, serverLogFd]
@@ -121,7 +121,10 @@ function runTest(file, env) {
     });
 
     try {
-        await waitForServer(url);
+        await Promise.race([
+            waitForServer(url),
+            new Promise((_, reject) => server.once('error', reject))
+        ]);
         console.log(`Local-Cast test server: ${url}`);
         console.log(`Downloads: ${DOWNLOAD_DIR}`);
         console.log(`Server log: ${SERVER_LOG}`);

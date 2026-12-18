@@ -52,6 +52,11 @@ const { launchBrowser, appUrl, boot, createChecks, realPageErrors } = require('.
             localStorage.setItem('other_key', 'y');
         });
 
+        await page.evaluate(async () => {
+            const root = await navigator.storage.getDirectory();
+            await root.getFileHandle('lc_dl_test_123.tmp', { create: true });
+            await root.getFileHandle('unrelated.tmp', { create: true });
+        });
         await page.click('#btn-burn');
         await page.waitForSelector('#cyber-dialog-modal:not(.hidden)');
         await page.fill('#cyber-dialog-input', '0');
@@ -88,6 +93,12 @@ const { launchBrowser, appUrl, boot, createChecks, realPageErrors } = require('.
             };
         });
 
+        const files = await page.evaluate(async () => {
+            const names = [];
+            for await (const name of (await navigator.storage.getDirectory()).keys()) names.push(name);
+            return names;
+        });
+        checks.ok('Only Local-Cast temporary downloads removed', files.includes('unrelated.tmp') && !files.includes('lc_dl_test_123.tmp'));
         checks.ok('Burn screen shown', state.screen.includes('SERVER BURNED'), state.screen.replace(/\n/g, ' '));
         checks.ok('All localStorage keys removed', state.local.length === 0, state.local.join(','));
         checks.ok('Session storage cleared', state.session.length === 0, state.session.join(','));

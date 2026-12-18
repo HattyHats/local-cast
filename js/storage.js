@@ -5,6 +5,41 @@
 (function (global) {
     'use strict';
 
+    // A blocked CDN must not silently turn the file explorer into memory-only
+    // storage. Use the same database, store and native Blob format as localForage.
+    if (!global.localforage && global.indexedDB) {
+        const storeName = 'keyvaluepairs';
+        function operate(mode, action) {
+            return new Promise((resolve, reject) => {
+                const open = indexedDB.open('LocalCast');
+                open.onupgradeneeded = () => open.result.createObjectStore(storeName);
+                open.onerror = () => reject(open.error);
+                open.onsuccess = () => {
+                    const db = open.result;
+                    try {
+                        const tx = db.transaction(storeName, mode);
+                        const request = action(tx.objectStore(storeName));
+                        tx.oncomplete = () => resolve(request.result ?? null);
+                        tx.onabort = () => reject(tx.error || new Error('Local storage write aborted'));
+                    } catch (error) {
+                        reject(error);
+                    } finally {
+                        // close() waits for the active transaction and avoids blocking Burn.
+                        db.close();
+                    }
+                };
+            });
+        }
+        global.localforage = {
+            config: ({ name }) => name === 'LocalCast',
+            getItem: key => operate('readonly', store => store.get(key)),
+            keys: () => operate('readonly', store => store.getAllKeys()),
+            setItem: (key, value) => operate('readwrite', store => store.put(value, key)).then(() => value),
+            removeItem: key => operate('readwrite', store => store.delete(key)),
+            clear: () => operate('readwrite', store => store.clear())
+        };
+    }
+
     function formatBytes(bytes) {
         const n = Number(bytes) || 0;
         if (n < 1024) return `${n} B`;
@@ -143,7 +178,7 @@
         return report;
     }
 
-    async function clearOpfsTempFiles() {
+    async function clearOpfsTempFiles(failures = []) {
         let removed = 0;
         try {
             if (!navigator.storage || typeof navigator.storage.getDirectory !== 'function') {
@@ -158,10 +193,14 @@
                 }
             }
             for (const name of toDelete) {
-                await rootDir.removeEntry(name).catch(() => {});
-                removed++;
+                try {
+                    await rootDir.removeEntry(name);
+                    removed++;
+                } catch (e) {
+                    if (e.name !== 'NotFoundError') failures.push('temporary download');
+                }
             }
-        } catch (e) {}
+        } catch (e) { failures.push('temporary download storage'); }
         return removed;
     }
 
@@ -308,9 +347,8 @@
         try {
             if (typeof global.localforage !== 'undefined') {
                 await global.localforage.clear().catch(() => {});
-                if (typeof global.localforage.dropInstance === 'function') {
-                    await global.localforage.dropInstance({ name: 'LocalCast' }).catch(() => {});
-                }
+                // Use the bounded deletion below. dropInstance can wait forever
+                // when another tab holds the LocalCast database open.
                 try {
                     const dbInfo = global.localforage._dbInfo;
                     if (dbInfo && dbInfo.db && typeof dbInfo.db.close === 'function') {
@@ -321,7 +359,8 @@
         } catch (e) {}
 
         // 2b. Remove any OPFS streaming download temp files
-        await clearOpfsTempFiles();
+        result.storageFailures = [];
+        await clearOpfsTempFiles(result.storageFailures);
 
         // 3. Enumerate every IndexedDB database and delete each one
         const dbNames = new Set(['LocalCast', 'LocalCastShareDB', 'swarmChunks', 'localforage']);

@@ -43,7 +43,7 @@
     }
     </script>
 
-    <link rel="stylesheet" href="style.css?v=222">
+    <link rel="stylesheet" href="style.css?v=226">
     <link rel="manifest" href="manifest.json?v=3">
     <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png?v=2">
     <link rel="icon" type="image/png" sizes="512x512" href="icon-512.png?v=2">
@@ -116,6 +116,9 @@
                 </button>
                 <button id="btn-theme-toggle" class="btn-icon header-btn host-secondary" title="Themes &amp; Aesthetics" data-more-group="APP" data-more-order="210" data-more-label="Appearance">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"></path></svg>
+                </button>
+                <button type="button" id="btn-shortcuts" class="btn-icon header-btn host-secondary" title="Keyboard shortcuts" aria-label="Keyboard shortcuts" data-more-group="APP" data-more-order="215" data-more-label="Keyboard shortcuts">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"></rect><line x1="6" y1="9" x2="6.01" y2="9"></line><line x1="10" y1="9" x2="10.01" y2="9"></line><line x1="14" y1="9" x2="14.01" y2="9"></line><line x1="18" y1="9" x2="18.01" y2="9"></line><line x1="8" y1="15" x2="16" y2="15"></line></svg>
                 </button>
                 <button id="btn-cyberspace" class="btn-icon header-btn hidden host-secondary advanced-only" title="Enter 3D Cyberspace" data-more-group="TOOLS" data-more-order="120" data-more-label="CyberSpace">
                     <svg viewBox="0 0 24 24" fill="none" stroke="#ff00ff" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>
@@ -472,10 +475,20 @@
                                 <option value="type">Type / Folder</option>
                                 <option value="size-asc">Size (Smallest)</option>
                                 <option value="size-desc">Size (Largest)</option>
+                                <option value="newest">Newest first</option>
+                                <option value="oldest">Oldest first</option>
                             </select>
                         </div>
                     </div>
-                    <div class="breadcrumbs" id="host-breadcrumbs"><span class="crumb" data-id="root">/ Home</span></div>
+                    <div class="explorer-subbar">
+                        <div class="breadcrumbs" id="host-breadcrumbs"><span class="crumb" data-id="root">/ Home</span></div>
+                        <div class="search-container explorer-filter-box">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="width: 14px; height: 14px; position: absolute; left: 10px; top: 10px; color: var(--text-muted);"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+                            <input type="text" id="host-filter" placeholder="Filter this folder…" aria-label="Filter files in the current folder" autocomplete="off" class="custom-input search-input explorer-filter-input">
+                            <button type="button" id="host-filter-clear" class="explorer-filter-clear hidden" aria-label="Clear folder filter" title="Clear filter">✕</button>
+                        </div>
+                        <span id="host-item-count" class="explorer-count hidden" aria-live="polite"></span>
+                    </div>
                 </div>
                 <div class="file-grid" id="host-file-grid">
                     <!-- Injected via JS -->
@@ -519,6 +532,8 @@
                                 <option value="type">Type / Folder</option>
                                 <option value="size-asc">Size (Smallest)</option>
                                 <option value="size-desc">Size (Largest)</option>
+                                <option value="newest">Newest first</option>
+                                <option value="oldest">Oldest first</option>
                             </select>
                             <button id="btn-upload-files-client" class="custom-btn hidden" style="background: transparent; padding: 0.4rem 0.8rem; font-size: 0.75rem; width: auto; border: 1px solid var(--neon-green); color: var(--neon-green);">
                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width: 14px; height: 14px; vertical-align: middle; margin-right: 4px;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
@@ -553,6 +568,14 @@
                                 Profile
                             </button>
                         </div>
+                    </div>
+                    <div class="explorer-subbar">
+                        <div class="search-container explorer-filter-box">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="width: 14px; height: 14px; position: absolute; left: 10px; top: 10px; color: var(--text-muted);"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+                            <input type="text" id="client-filter" placeholder="Filter this folder…" aria-label="Filter files in the current folder" autocomplete="off" class="custom-input search-input explorer-filter-input">
+                            <button type="button" id="client-filter-clear" class="explorer-filter-clear hidden" aria-label="Clear folder filter" title="Clear filter">✕</button>
+                        </div>
+                        <span id="client-item-count" class="explorer-count hidden" aria-live="polite"></span>
                     </div>
                 </div>
                 <div class="guide-receive" role="region" aria-labelledby="guide-receive-title">
@@ -962,7 +985,7 @@
         </div>
         <div class="chat-input-area">
             <input type="text" id="chat-input" class="custom-input" placeholder="Type a message...">
-            <button id="btn-send-chat" class="custom-btn" style="width: auto; padding: 0.75rem;">
+            <button id="btn-send-chat" class="custom-btn" style="width: auto; padding: 0.75rem;" title="Send message" aria-label="Send message">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width: 18px; height: 18px; margin:0;"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>
             </button>
         </div>
@@ -1253,9 +1276,9 @@ Scanning active WebRTC peer connection...
     </div>
 
     <!-- THEME MODAL -->
-    <div id="theme-modal" class="modal hidden" style="z-index: 9999;">
+    <div id="theme-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="theme-modal-title" style="z-index: 9999;">
         <div class="modal-content card" style="max-width: 400px; width: 90%;">
-            <h2 class="neon-blue">AESTHETIC PROTOCOLS</h2>
+            <h2 class="neon-blue" id="theme-modal-title">AESTHETIC PROTOCOLS</h2>
             <div class="theme-options" style="display: flex; flex-direction: column; gap: 0.65rem; margin-top: 1.25rem;">
                 <h3 style="color: var(--text-main); font-size: 0.9rem; border-bottom: 1px solid var(--border-color); padding-bottom: 0.5rem;">COLOR PALETTE</h3>
                 <button class="custom-btn theme-btn" data-theme="cyberpunk" style="background: transparent; border: 1px solid #00D9FF; color: #00D9FF;">CYBERPUNK PRO (DEFAULT)</button>
@@ -2884,25 +2907,106 @@ Scanning active WebRTC peer connection...
         </div>
     </div>
 
+    <!-- KEYBOARD SHORTCUTS MODAL -->
+    <div id="shortcuts-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="shortcuts-modal-title">
+        <div class="modal-content card shortcuts-modal-content">
+            <button type="button" id="btn-close-shortcuts" class="btn-icon btn-close-modal" title="Close" aria-label="Close keyboard shortcuts" style="position: absolute; top: 12px; right: 12px;">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+            </button>
+            <div class="shortcuts-heading">
+                <h2 id="shortcuts-modal-title" class="neon-blue">KEYBOARD SHORTCUTS</h2>
+                <p class="shortcuts-subtitle">Press <kbd>?</kbd> anywhere to open or close this panel. Press <kbd>/</kbd> to jump to the folder filter.</p>
+            </div>
+            <div class="shortcuts-grid">
+                <section class="shortcut-group" aria-labelledby="sc-group-general">
+                    <h3 id="sc-group-general">General</h3>
+                    <dl>
+                        <div class="shortcut-row"><dt>Open or close this help</dt><dd><kbd>?</kbd></dd></div>
+                        <div class="shortcut-row"><dt>Filter the current folder</dt><dd><kbd>/</kbd></dd></div>
+                        <div class="shortcut-row"><dt>Close a dialog, menu or panel</dt><dd><kbd>Esc</kbd></dd></div>
+                        <div class="shortcut-row"><dt>Toggle the CLI terminal</dt><dd><kbd>`</kbd> or <kbd>~</kbd></dd></div>
+                        <div class="shortcut-row"><dt>Confirm or submit</dt><dd><kbd>Enter</kbd></dd></div>
+                        <div class="shortcut-row"><dt>Skip the boot sequence</dt><dd><kbd>Enter</kbd> <kbd>Space</kbd> <kbd>Esc</kbd></dd></div>
+                    </dl>
+                </section>
+                <section class="shortcut-group" aria-labelledby="sc-group-explorer">
+                    <h3 id="sc-group-explorer">File explorer</h3>
+                    <dl>
+                        <div class="shortcut-row"><dt>Move focus between items</dt><dd><kbd>↑</kbd> <kbd>↓</kbd> <kbd>←</kbd> <kbd>→</kbd> <kbd>Home</kbd> <kbd>End</kbd></dd></div>
+                        <div class="shortcut-row"><dt>Open the focused file or folder</dt><dd><kbd>Enter</kbd></dd></div>
+                        <div class="shortcut-row"><dt>Select or deselect the focused item</dt><dd><kbd>Space</kbd></dd></div>
+                        <div class="shortcut-row"><dt>Toggle one item</dt><dd><kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + Click</dd></div>
+                        <div class="shortcut-row"><dt>Select a range</dt><dd><kbd>Shift</kbd> + Click</dd></div>
+                        <div class="shortcut-row"><dt>Open the item action menu</dt><dd><kbd>Shift</kbd> + <kbd>F10</kbd> or Menu key</dd></div>
+                    </dl>
+                </section>
+                <section class="shortcut-group" aria-labelledby="sc-group-pad">
+                    <h3 id="sc-group-pad">QuickPad</h3>
+                    <dl>
+                        <div class="shortcut-row"><dt>Run code</dt><dd><kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>Enter</kbd></dd></div>
+                        <div class="shortcut-row"><dt>Indent or outdent</dt><dd><kbd>Tab</kbd> / <kbd>Shift</kbd> + <kbd>Tab</kbd></dd></div>
+                    </dl>
+                </section>
+                <section class="shortcut-group" aria-labelledby="sc-group-whiteboard">
+                    <h3 id="sc-group-whiteboard">Whiteboard (while open)</h3>
+                    <dl>
+                        <div class="shortcut-row"><dt>Pan the canvas (hold)</dt><dd><kbd>Space</kbd></dd></div>
+                        <div class="shortcut-row"><dt>Zoom in / out / reset</dt><dd><kbd>+</kbd> <kbd>-</kbd> <kbd>0</kbd></dd></div>
+                        <div class="shortcut-row"><dt>Undo</dt><dd><kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>Z</kbd></dd></div>
+                        <div class="shortcut-row"><dt>Redo</dt><dd><kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd> or <kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>Y</kbd></dd></div>
+                    </dl>
+                </section>
+                <section class="shortcut-group" aria-labelledby="sc-group-more">
+                    <h3 id="sc-group-more">Arcade &amp; menus</h3>
+                    <dl>
+                        <div class="shortcut-row"><dt>Pong: move paddle up / down</dt><dd><kbd>↑</kbd>/<kbd>W</kbd> <kbd>↓</kbd>/<kbd>S</kbd></dd></div>
+                        <div class="shortcut-row"><dt>Menus: move, jump, select</dt><dd><kbd>↑</kbd> <kbd>↓</kbd> <kbd>Home</kbd> <kbd>End</kbd> <kbd>Enter</kbd></dd></div>
+                        <div class="shortcut-row"><dt>Close menu or dialog</dt><dd><kbd>Esc</kbd></dd></div>
+                    </dl>
+                </section>
+            </div>
+            <div class="modal-actions">
+                <button type="button" class="custom-btn" id="btn-close-shortcuts-footer" data-modal-close style="width: 100%; background: transparent; border: 1px solid var(--border-color); color: var(--text-main);">CLOSE</button>
+            </div>
+        </div>
+    </div>
+
     <!-- MODULAR APPLICATION SCRIPTS (Static-hosting compatible, zero build step) -->
-    <script src="js/config.js?v=222"></script>
-    <script src="js/lazy-loader.js?v=222"></script>
-    <script src="js/encryption.js?v=222"></script>
-    <script src="js/settings.js?v=222"></script>
-    <script src="js/storage.js?v=222"></script>
-    <script src="js/network.js?v=222"></script>
-    <script src="js/transfers.js?v=222"></script>
-    <script src="js/swarm.js?v=222"></script>
-    <script src="js/vault.js?v=222"></script>
-    <script src="js/ads.js?v=222"></script>
-    <script src="js/privacy.js?v=222"></script>
-    <script src="js/ui.js?v=222"></script>
-    <script src="app.js?v=222"></script>
-    <script src="plugins.js?v=222"></script>
+    <script src="js/config.js?v=226"></script>
+    <script src="js/lazy-loader.js?v=226"></script>
+    <script src="js/encryption.js?v=226"></script>
+    <script src="js/settings.js?v=226"></script>
+    <script src="js/archive.js?v=226"></script>
+    <script src="js/storage.js?v=226"></script>
+    <script src="js/network.js?v=226"></script>
+    <script src="js/transfers.js?v=226"></script>
+    <script src="js/swarm.js?v=226"></script>
+    <script src="js/vault.js?v=226"></script>
+    <script src="js/ads.js?v=226"></script>
+    <script src="js/privacy.js?v=226"></script>
+    <script src="js/ui.js?v=226"></script>
+    <!-- Feature modules extracted from app.js (classic shared-scope scripts, loaded before app.js) -->
+    <script src="js/voice-masking.js?v=226"></script>
+    <script src="js/markdown.js?v=226"></script>
+    <script src="js/whiteboard.js?v=226"></script>
+    <script src="js/screen-intercom.js?v=226"></script>
+    <script src="js/privacy-inspector.js?v=226"></script>
+    <script src="js/themes.js?v=226"></script>
+    <script src="js/background-animation.js?v=226"></script>
+    <script src="js/cli.js?v=226"></script>
+    <script src="js/jukebox.js?v=226"></script>
+    <script src="js/arcade.js?v=226"></script>
+    <script src="js/code-runner.js?v=226"></script>
+    <script src="js/watch-party.js?v=226"></script>
+    <script src="js/cyberboard.js?v=226"></script>
+    <script src="js/explorer.js?v=226"></script>
+    <script src="app.js?v=226"></script>
+    <script src="js/shortcuts.js?v=226"></script>
+    <script src="plugins.js?v=226"></script>
     <script>
         if ('serviceWorker' in navigator) {
             const registerSW = () => {
-                navigator.serviceWorker.register('./sw.js?v=222').then(reg => {
+                navigator.serviceWorker.register('./sw.js?v=226').then(reg => {
                     reg.update();
                     if (reg.waiting && window.LocalCastUI) {
                         window.LocalCastUI.showSwUpdateBanner(reg);

@@ -60,6 +60,8 @@
             localStorage.setItem('localcast_sound_muted', current.soundEnabled ? 'false' : 'true');
             if (current.deviceName) {
                 localStorage.setItem('localcast_alias', current.deviceName);
+            } else {
+                localStorage.removeItem('localcast_alias');
             }
             if (current.theme) {
                 localStorage.setItem('localcast_theme', current.theme);

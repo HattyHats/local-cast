@@ -510,6 +510,15 @@
     function triggerManualReconnect() {
         clearConnectionError();
         if (typeof global.isHost !== 'undefined' && global.isHost) {
+            // Reconnect the existing Peer when its signaling socket dropped so the
+            // room ID stays the same and existing invites keep working.
+            if (typeof global.peer !== 'undefined' && global.peer && !global.peer.destroyed && global.peer.disconnected && typeof global.peer.reconnect === 'function') {
+                if (typeof global.updateStatus === 'function') global.updateStatus('RECONNECTING...', 'offline');
+                try {
+                    global.peer.reconnect();
+                    return;
+                } catch (e) {}
+            }
             if (typeof global.setupHostPeer === 'function') {
                 if (typeof global.updateStatus === 'function') global.updateStatus('RECONNECTING...', 'offline');
                 global.setupHostPeer();
@@ -532,6 +541,24 @@
             updateConnectionBadgesUI();
             renderConnectionHelp();
             if (typeof global.showToast === 'function') global.showToast('Back online — reconnecting peer mesh...');
+            if (typeof global.isHost !== 'undefined' && global.isHost) {
+                const hostPeer = global.peer;
+                if (hostPeer && !hostPeer.destroyed) {
+                    if (hostPeer.disconnected && typeof hostPeer.reconnect === 'function') {
+                        if (typeof global.updateStatus === 'function') global.updateStatus('RECONNECTING...', 'offline');
+                        try {
+                            hostPeer.reconnect();
+                            return;
+                        } catch (e) {}
+                    } else if (!hostPeer.open) {
+                        triggerManualReconnect();
+                        return;
+                    } else {
+                        inspectPeerConnections().catch(() => {});
+                        return;
+                    }
+                }
+            }
             triggerManualReconnect();
         });
         window.addEventListener('offline', () => {

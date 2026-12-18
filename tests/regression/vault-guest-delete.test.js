@@ -16,6 +16,11 @@ const { launchBrowser, appUrl, boot, createChecks, realPageErrors } = require('.
     try {
         const hostContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
         const host = await hostContext.newPage();
+        const local = process.env.LOCALCAST_LOCAL_RTC === '1';
+        if (local) {
+            console.log('Using local WebRTC test signaling');
+            await require('./local-rtc')(hostContext, () => guest);
+        }
         const errors = [];
         host.on('pageerror', (error) => errors.push('host:' + String(error)));
 
@@ -24,6 +29,7 @@ const { launchBrowser, appUrl, boot, createChecks, realPageErrors } = require('.
         await host.waitForSelector('#host-view:not(.hidden)');
         await host.waitForTimeout(1200);
 
+        await host.waitForFunction(() => window.peer?.open, null, { timeout: 15000 });
         const roomId = await host.evaluate(() => peer.id);
 
         await host.click('#btn-new-folder');
@@ -58,6 +64,7 @@ const { launchBrowser, appUrl, boot, createChecks, realPageErrors } = require('.
         const guestContext = await browser.newContext({ viewport: { width: 900, height: 700 } });
         await guestContext.addInitScript(() => localStorage.setItem('localcast_alias', 'DeleteGuest'));
         const guest = await guestContext.newPage();
+        if (local) await require('./local-rtc')(guestContext, () => host);
         guest.on('pageerror', (error) => errors.push('guest:' + String(error)));
 
         await guest.goto(appUrl('vaultdelete-guest') + '&room=' + roomId, { waitUntil: 'domcontentloaded' });

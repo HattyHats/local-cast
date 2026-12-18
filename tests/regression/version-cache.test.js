@@ -52,6 +52,9 @@ function readVersionInfo() {
             };
         });
 
+        const config = await page.evaluate(() => ({ version: LC_CONFIG.ASSET_VERSION, cache: LC_CONFIG.CACHE_NAME }));
+        checks.ok('Runtime assets match the release', String(config.version) === versionInfo.appVersion &&
+            versionInfo.appVersion === versionInfo.swVersion && config.cache === versionInfo.cacheName, JSON.stringify(config));
         const expectedSwSuffix = 'sw.js?v=' + versionInfo.swVersion;
         checks.ok('Service worker version matches index.html', (registration.script || '').includes(expectedSwSuffix), registration.script);
         checks.ok('Cache name matches sw.js', registration.caches.includes(versionInfo.cacheName), registration.caches.join(','));

@@ -1,8 +1,5 @@
 // --- DOM Elements & Global State ---
-let isListView = localStorage.getItem('localcast_listview') === 'true';
 let contextTargetId = null;
-let hostSearchQuery = '';
-let clientSearchQuery = '';
 
 // --- SECURITY & SANITIZATION UTILITIES ---
 function escapeHtml(str) {
@@ -314,67 +311,6 @@ let currentEditorFileId = null;
 const btnSaveNote = document.getElementById('btn-save-note');
 const btnCloseEditor = document.getElementById('btn-close-editor');
 
-const hostSearch = document.getElementById('host-search');
-const clientSearch = document.getElementById('client-search');
-const btnViewToggleHost = document.getElementById('btn-view-toggle-host');
-
-const sortSelectHost = document.getElementById('sort-select-host');
-const sortSelectClient = document.getElementById('sort-select-client');
-
-if (btnViewToggleHost) {
-    btnViewToggleHost.addEventListener('click', () => {
-        isListView = !isListView;
-        localStorage.setItem('localcast_listview', isListView);
-        syncExplorerChromeA11y();
-        renderHostExplorer();
-    });
-}
-
-if (sortSelectHost) {
-    sortSelectHost.addEventListener('change', () => {
-        renderHostExplorer();
-    });
-}
-if (sortSelectClient) {
-    sortSelectClient.addEventListener('change', () => {
-        renderClientExplorer();
-    });
-}
-
-const btnViewToggleClient = document.getElementById('btn-view-toggle-client');
-
-if (btnViewToggleClient) {
-    btnViewToggleClient.addEventListener('click', () => {
-        isListView = !isListView;
-        localStorage.setItem('localcast_listview', isListView);
-        syncExplorerChromeA11y();
-        renderClientExplorer();
-    });
-}
-
-function sortNodes(nodes, criteria) {
-    let sorted = [...nodes];
-    sorted.sort((a, b) => {
-        if (criteria === 'name-asc') {
-            return a.name.localeCompare(b.name);
-        } else if (criteria === 'name-desc') {
-            return b.name.localeCompare(a.name);
-        } else if (criteria === 'type') {
-            if (a.type !== b.type) return a.type === 'folder' ? -1 : 1;
-            return a.name.localeCompare(b.name);
-        } else if (criteria === 'size-asc') {
-            const sizeA = a.size || 0;
-            const sizeB = b.size || 0;
-            return sizeA - sizeB;
-        } else if (criteria === 'size-desc') {
-            const sizeA = a.size || 0;
-            const sizeB = b.size || 0;
-            return sizeB - sizeA;
-        }
-        return 0;
-    });
-    return sorted;
-}
 
 const contextMenu = document.getElementById('context-menu');
 const ctxRename = document.getElementById('ctx-rename');
@@ -443,12 +379,6 @@ try {
 }
 const CHUNK_SIZE = 60 * 1024; // 60 KB optimized for maximum WebRTC DataChannel packet throughput
 const incomingTransfers = {};
-let selectedNodes = new Set();
-let clientSelectedNodes = new Set();
-let isSelectModeHost = false;
-let isSelectModeClient = false;
-let lastSelectedHostIndex = -1;
-let lastSelectedClientIndex = -1;
 
 const hostView = document.getElementById('host-view');
 const clientView = document.getElementById('client-view');
@@ -1434,11 +1364,6 @@ function failTransfer(id, reason = 'FAILED') {
 const fileInput = document.getElementById('file-input');
 const folderInput = document.getElementById('folder-input');
 
-// Explorer Elements
-const hostExplorerGrid = document.getElementById('host-file-grid');
-const hostBreadcrumbs = document.getElementById('host-breadcrumbs');
-const clientExplorerGrid = document.getElementById('client-file-grid');
-const clientBreadcrumbs = document.getElementById('client-breadcrumbs');
 const qrcodeEl = document.getElementById('qrcode');
 const qrPlaceholder = document.querySelector('.qr-placeholder');
 const joinInfo = document.getElementById('join-info');
@@ -1484,11 +1409,14 @@ function playBurnAlarm() {
 function renderBurnedScreen(purgeResult = null) {
     const blocked = (purgeResult && Array.isArray(purgeResult.blockedDbs)) ? purgeResult.blockedDbs : [];
     const errors = (purgeResult && Array.isArray(purgeResult.errorDbs)) ? purgeResult.errorDbs : [];
-    const hasBlocked = blocked.length > 0 || errors.length > 0;
+    const incomplete = [...new Set(purgeResult?.storageFailures || [])];
+    if (!purgeResult?.localStorageCleared) incomplete.push('local storage');
+    if (!purgeResult?.sessionStorageCleared) incomplete.push('session storage');
+    const hasBlocked = !!(blocked.length || errors.length || incomplete.length);
     const dataStatusLabel = hasBlocked ? 'PARTIAL (STORAGE LOCKED)' : 'PURGED';
     const warningHtml = hasBlocked
         ? `<div id="burn-storage-warning" role="alert" style="margin: 1rem 0; padding: 0.85rem 1rem; border-radius: 8px; background: rgba(255, 180, 84, 0.14); border: 1px solid #FFB454; color: #FFD9A0; font-family: var(--font-mono); font-size: 0.8rem; text-align: left; line-height: 1.45;">
-                <strong>⚠ STORAGE DELETION BLOCKED:</strong> Could not delete ${escapeHtml(blocked.concat(errors.map(e => e.name)).join(', '))} because another browser tab or window is holding the database open. Close all other Local-Cast tabs and clear site data manually to complete the wipe.
+                <strong>⚠ STORAGE DELETION BLOCKED:</strong> Could not delete ${escapeHtml(blocked.concat(errors.map(e => e.name), incomplete).join(', '))}. Storage may be blocked or in use. Close all other Local-Cast tabs and clear site data manually to complete the wipe.
            </div>`
         : '';
 
@@ -1518,7 +1446,7 @@ function renderBurnedScreen(purgeResult = null) {
                 SERVER BURNED
             </h1>
             <p class="burned-desc">
-                The Host has executed an Emergency Burn Notice. All active peer-to-peer channels have been severed, and all shared files, encryption keys, and session data have been wiped from memory.
+                The host ended this session. Check the data status below. Copies already downloaded to a device remain on that device.
             </p>
             <div id="burned-warning-slot">${warningHtml}</div>
             <div class="burned-stats-bar">
@@ -1614,6 +1542,7 @@ async function triggerBurnSequence() {
         if (typeof saveVFSTimer !== 'undefined' && saveVFSTimer) {
             clearTimeout(saveVFSTimer);
             saveVFSTimer = null;
+            saveVFSPendingResolvers.splice(0).forEach(resolve => resolve(false));
         }
         if (typeof broadcastTreeTimer !== 'undefined' && broadcastTreeTimer) {
             clearTimeout(broadcastTreeTimer);
@@ -1696,18 +1625,21 @@ async function triggerBurnSequence() {
 }
 
 
-
 // --- VIRTUAL FILE SYSTEM ---
 let saveVFSTimer = null;
 let saveVFSPendingResolvers = [];
 
-function resolveSaveVFSPending() {
-    const list = saveVFSPendingResolvers.splice(0, saveVFSPendingResolvers.length);
-    list.forEach(fn => { try { fn(); } catch (e) {} });
+async function flushVFSSaves() {
+    // Only settle callers included in this snapshot. Edits made while the
+    // write is pending belong to the next transaction.
+    const pending = saveVFSPendingResolvers.splice(0);
+    const saved = await doSaveVFSToDB();
+    pending.forEach(resolve => resolve(saved));
+    return saved;
 }
 
 async function doSaveVFSToDB() {
-    if(!isHost) return;
+    if (!isHost || isServerBurned) return false;
     function stripParents(node) {
         return {
             id: node.id,
@@ -1716,6 +1648,7 @@ async function doSaveVFSToDB() {
             size: node.size,
             mime: node.mime,
             thumbnail: node.thumbnail,
+            createdAt: node.createdAt || 0,
             fileObj: node.fileObj,
             isLocked: node.isLocked,
             password: node.password,
@@ -1741,25 +1674,23 @@ async function doSaveVFSToDB() {
         return true;
     } catch(e) {
         console.warn("doSaveVFSToDB error:", e);
+        showToast("Changes could not be saved. Keep this tab open and check browser storage.");
         return false;
     }
 }
 
 async function saveVFSToDB(immediate = false) {
-    if (!isHost) return;
+    if (!isHost || isServerBurned) return false;
     if (immediate) {
         if (saveVFSTimer) { clearTimeout(saveVFSTimer); saveVFSTimer = null; }
-        const saved = await doSaveVFSToDB();
-        resolveSaveVFSPending();
-        return saved;
+        return flushVFSSaves();
     }
     return new Promise(resolve => {
         saveVFSPendingResolvers.push(resolve);
         if (saveVFSTimer) clearTimeout(saveVFSTimer);
         saveVFSTimer = setTimeout(async () => {
             saveVFSTimer = null;
-            await doSaveVFSToDB();
-            resolveSaveVFSPending();
+            await flushVFSSaves();
         }, 250);
     });
 }
@@ -1840,7 +1771,8 @@ async function scanNativeVault(handle, parentNode) {
                     mime: 'application/octet-stream', 
                     isNative: true,
                     nativeHandle: fileHandle,
-                    parent: parentNode
+                    parent: parentNode,
+                    createdAt: Number(file.lastModified) || Date.now()
                 });
             }
         } else if (entry.kind === 'directory') {
@@ -1851,7 +1783,8 @@ async function scanNativeVault(handle, parentNode) {
                 isNative: true,
                 nativeHandle: entry,
                 children: [],
-                parent: parentNode
+                parent: parentNode,
+                createdAt: Date.now()
             };
             parentNode.children.push(dirNode);
             await scanNativeVault(entry, dirNode);
@@ -1990,6 +1923,7 @@ class VirtualFileSystem {
     
     addNode(parent, node) {
         if (!node.id) node.id = (node.type === 'folder' ? 'folder_' : 'file_') + Math.random().toString(36).substr(2, 9);
+        if (!node.createdAt) node.createdAt = Date.now();
         node.parent = parent;
         parent.children.push(node);
         return node;
@@ -1997,7 +1931,7 @@ class VirtualFileSystem {
 
     addFolder(name, isVault = false, salt = null) {
         const id = 'folder_' + Math.random().toString(36).substr(2, 9);
-        const folder = { id, name, type: 'folder', children: [], parent: this.currentDir };
+        const folder = { id, name, type: 'folder', children: [], parent: this.currentDir, createdAt: Date.now() };
         if (isVault) {
             folder.isVault = true;
             folder.isLocked = true;
@@ -2015,7 +1949,7 @@ class VirtualFileSystem {
             const isUnlocked = !!(unlockedSet && unlockedSet.has(node.id));
             const isSecured = !!(node.password || node.isLocked || node.isVault || node.isNuclear || node.isNativeRoot);
             const n = { 
-                id: node.id, type: node.type, name: node.name, size: node.size, mime: node.mime, thumbnail: node.thumbnail,
+                id: node.id, type: node.type, name: node.name, size: node.size, mime: node.mime, thumbnail: node.thumbnail, createdAt: node.createdAt || 0,
                 isLocked: !!(node.password || node.isLocked || node.isNativeRoot) && !isUnlocked,
                 isSecured: isSecured,
                 isVault: !!node.isVault,
@@ -2065,7 +1999,7 @@ let clientVFS = null; // Client's copy of the tree
 let clientCurrentDir = null;
 let clientUnlockedVaults = {}; // track guest vault passwords
 let clientNuclearUnlocked = new Set(); // folderIds unlocked by a nuclear quorum (guest session)
-let myPermissions = { upload: false, chat: true, delete: false, edit: false, whiteboard: false, scratchpad: false };
+let myPermissions = { upload: false, chat: true, delete: false, edit: false, whiteboard: false, scratchpad: false, cyberboard: false, nativeVaultWrite: false };
 
 // The single owner of the Dead Drop rule: a node is concealed if it is a Dead
 // Drop or lives inside one. Host view state never influences this.
@@ -2073,6 +2007,15 @@ function isNodeConcealed(node) {
     let cur = node;
     while (cur) {
         if (cur.isHidden) return true;
+        cur = cur.parent;
+    }
+    return false;
+}
+
+function isNativeVaultTarget(node) {
+    let cur = node;
+    while (cur) {
+        if (cur.isNative || cur.isNativeRoot) return true;
         cur = cur.parent;
     }
     return false;
@@ -2677,833 +2620,16 @@ async function initMagicPeer(targetPeerId, targetFileId) {
             if (typeof peerEcdhPublicKeys !== 'undefined') peerEcdhPublicKeys.delete(conn.peer);
             if (typeof e2eeCapablePeers !== 'undefined') e2eeCapablePeers.delete(conn.peer);
             refreshE2eeBadge();
-            if (magicStatus.textContent !== 'Download Complete!') {
-                magicStatus.textContent = 'Connection lost.';
-                magicStatus.style.color = 'var(--neon-red)';
-            }
-        });
-    });
-}
-
-// --- COMM-LINK VOICE CALL ENGINE & REAL-TIME VOICE MASKING ---
-let voiceAudioContext = null;
-let voiceRawStream = null;
-let voiceProcessedStream = null;
-let voiceSourceNode = null;
-let voiceScriptNode = null;
-let voiceDestNode = null;
-let voiceMonitorGain = null;
-let voiceTestAnalyser = null;
-let voiceTestAnimFrameId = null;
-let isVoiceTestActive = false;
-let currentVoiceMask = 'robotic'; // default disguise
-let magicPeerInstance = null;
-let isCallMuted = false;
-let pendingCallTarget = null;
-
-function getVoiceMaskLabel(mode) {
-    switch (mode) {
-        case 'robotic': return '🤖 Robotic Vocoder';
-        case 'deep': return '👹 Deep Brute';
-        case 'high': return '⚡ High Cipher';
-        case 'shadow': return '👤 Anonymous';
-        case 'radio': return '📻 Radio Comm';
-        case 'ghost': return '👻 Phantom';
-        case 'natural': return '🗣️ Natural (Off)';
-        default: return '🎭 Voice Mask';
-    }
-}
-
-function cleanupVoiceProcessor() {
-    if (voiceTestAnimFrameId) {
-        cancelAnimationFrame(voiceTestAnimFrameId);
-        voiceTestAnimFrameId = null;
-    }
-    isVoiceTestActive = false;
-
-    const vuMeter = document.getElementById('voice-test-vu-meter');
-    if (vuMeter) vuMeter.style.width = '0%';
-    const testIcon = document.getElementById('test-voice-icon');
-    if (testIcon) testIcon.textContent = '🎧';
-    const testText = document.getElementById('test-voice-text');
-    if (testText) testText.textContent = 'TEST MASK (LIVE PREVIEW)';
-    const testTip = document.getElementById('voice-test-tip');
-    if (testTip) testTip.style.display = 'none';
-    const testBtn = document.getElementById('btn-test-voice-mask');
-    if (testBtn) testBtn.style.background = 'rgba(255, 0, 255, 0.08)';
-
-    if (voiceScriptNode) {
-        try {
-            voiceScriptNode.onaudioprocess = null;
-            voiceScriptNode.disconnect();
-        } catch(e) {}
-        voiceScriptNode = null;
-    }
-    if (voiceSourceNode) {
-        try { voiceSourceNode.disconnect(); } catch(e) {}
-        voiceSourceNode = null;
-    }
-    if (voiceMonitorGain) {
-        try { voiceMonitorGain.disconnect(); } catch(e) {}
-        voiceMonitorGain = null;
-    }
-    if (voiceTestAnalyser) {
-        try { voiceTestAnalyser.disconnect(); } catch(e) {}
-        voiceTestAnalyser = null;
-    }
-    if (voiceDestNode) {
-        try { voiceDestNode.disconnect(); } catch(e) {}
-        voiceDestNode = null;
-    }
-    if (voiceRawStream) {
-        try { voiceRawStream.getTracks().forEach(t => t.stop()); } catch(e) {}
-        voiceRawStream = null;
-    }
-    if (voiceProcessedStream) {
-        try { voiceProcessedStream.getTracks().forEach(t => t.stop()); } catch(e) {}
-        voiceProcessedStream = null;
-    }
-    // endCommLink() can run before revokeGuestSessionAccess() stops media, so
-    // cleanup must release the local capture too instead of only nulling it.
-    if (localMediaStream) {
-        try { localMediaStream.getTracks().forEach(t => t.stop()); } catch(e) {}
-    }
-    localMediaStream = null;
-
-    if (voiceAudioContext) {
-        if (voiceAudioContext.state !== 'closed') {
-            try { voiceAudioContext.close(); } catch(e) {}
-        }
-        voiceAudioContext = null;
-    }
-}
-
-async function createVoiceProcessedStream(rawStream, initialMask = 'robotic') {
-    cleanupVoiceProcessor();
-    voiceRawStream = rawStream;
-    currentVoiceMask = initialMask || 'robotic';
-
-    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-    if (!AudioContextClass) {
-        console.warn("Web Audio API unavailable; transmitting raw audio.");
-        localMediaStream = rawStream;
-        return rawStream;
-    }
-
-    voiceAudioContext = new AudioContextClass();
-    if (voiceAudioContext.state === 'suspended') {
-        try { await voiceAudioContext.resume(); } catch(e) {}
-    }
-
-    voiceSourceNode = voiceAudioContext.createMediaStreamSource(rawStream);
-    voiceDestNode = voiceAudioContext.createMediaStreamDestination();
-
-    // Local monitor gain (used during test preview; kept muted during active calls to prevent caller echo)
-    voiceMonitorGain = voiceAudioContext.createGain();
-    voiceMonitorGain.gain.value = 0.0;
-    voiceMonitorGain.connect(voiceAudioContext.destination);
-
-    // Audio analyser for real-time VU meter
-    voiceTestAnalyser = voiceAudioContext.createAnalyser();
-    voiceTestAnalyser.fftSize = 256;
-    voiceSourceNode.connect(voiceTestAnalyser);
-
-    // Granular pitch shifter & DSP circular buffer state
-    const BUF_SIZE = 8192;
-    const GRAIN_SIZE = 1024;
-    const circBuf = new Float32Array(BUF_SIZE);
-    let writeIdx = 0;
-    let phase0 = 0;
-    let phase1 = GRAIN_SIZE / 2;
-
-    // Filters, oscillators & delay line state
-    let carrierPhase = 0;
-    let tremoloPhase = 0;
-    let lpPrev = 0;
-    let hpPrevIn = 0;
-    let hpPrevOut = 0;
-    const delayBuf = new Float32Array(4800);
-    let delayIdx = 0;
-
-    // 1024-sample block (~21ms at 48kHz) ensures ultra-low latency for duplex WebRTC voice calls
-    voiceScriptNode = voiceAudioContext.createScriptProcessor(1024, 1, 1);
-    voiceScriptNode.onaudioprocess = (audioEvent) => {
-        const inputData = audioEvent.inputBuffer.getChannelData(0);
-        const outputData = audioEvent.outputBuffer.getChannelData(0);
-
-        if (isCallMuted) {
-            outputData.fill(0);
-            return;
-        }
-
-        const sampleRate = voiceAudioContext ? (voiceAudioContext.sampleRate || 48000) : 48000;
-        const mode = currentVoiceMask;
-
-        for (let i = 0; i < inputData.length; i++) {
-            const inSample = inputData[i];
-            circBuf[writeIdx] = inSample;
-
-            let pitchRatio = 1.0;
-            if (mode === 'deep') pitchRatio = 0.65;
-            else if (mode === 'high') pitchRatio = 1.45;
-            else if (mode === 'shadow') pitchRatio = 0.78;
-            else if (mode === 'ghost') pitchRatio = 0.82;
-
-            // Hann grain envelope crossfade (w0 + w1 = 1.0 everywhere)
-            const w0 = 0.5 * (1 - Math.cos(2 * Math.PI * phase0 / GRAIN_SIZE));
-            const w1 = 0.5 * (1 - Math.cos(2 * Math.PI * phase1 / GRAIN_SIZE));
-
-            const delayOffset0 = pitchRatio >= 1.0
-                ? (GRAIN_SIZE - phase0) * (pitchRatio - 1.0)
-                : phase0 * (1.0 - pitchRatio);
-            const delayOffset1 = pitchRatio >= 1.0
-                ? (GRAIN_SIZE - phase1) * (pitchRatio - 1.0)
-                : phase1 * (1.0 - pitchRatio);
-            const readIdx0 = (writeIdx - delayOffset0 + BUF_SIZE * 4) % BUF_SIZE;
-            const readIdx1 = (writeIdx - delayOffset1 + BUF_SIZE * 4) % BUF_SIZE;
-
-            const i0 = Math.floor(readIdx0);
-            const f0 = readIdx0 - i0;
-            const s0 = circBuf[i0] * (1 - f0) + circBuf[(i0 + 1) % BUF_SIZE] * f0;
-
-            const i1 = Math.floor(readIdx1);
-            const f1 = readIdx1 - i1;
-            const s1 = circBuf[i1] * (1 - f1) + circBuf[(i1 + 1) % BUF_SIZE] * f1;
-
-            const pitched = s0 * w0 + s1 * w1;
-            let outSample = inSample;
-
-            if (mode === 'robotic') {
-                carrierPhase += 2 * Math.PI * 125 / sampleRate;
-                if (carrierPhase > 2 * Math.PI) carrierPhase -= 2 * Math.PI;
-                const carrier = Math.sin(carrierPhase);
-                const mod = inSample * carrier * 1.5;
-                outSample = Math.tanh(mod * 2.0) * 0.85;
-            } else if (mode === 'deep') {
-                lpPrev = lpPrev + 0.35 * (pitched - lpPrev);
-                outSample = Math.tanh(lpPrev * 1.5) * 0.85;
-            } else if (mode === 'high') {
-                outSample = Math.tanh(pitched * 1.3) * 0.85;
-            } else if (mode === 'shadow') {
-                tremoloPhase += 2 * Math.PI * 8.5 / sampleRate;
-                if (tremoloPhase > 2 * Math.PI) tremoloPhase -= 2 * Math.PI;
-                const tremolo = 0.75 + 0.25 * Math.sin(tremoloPhase);
-                outSample = Math.tanh(pitched * 2.0) * tremolo * 0.8;
-            } else if (mode === 'radio') {
-                hpPrevOut = 0.92 * (hpPrevOut + inSample - hpPrevIn);
-                hpPrevIn = inSample;
-                lpPrev = lpPrev + 0.25 * (hpPrevOut - lpPrev);
-                let sat = Math.tanh(lpPrev * 3.0) * 0.8;
-                if (Math.abs(sat) > 0.02) sat += ((Math.random() - 0.5) * 0.02);
-                outSample = sat;
-            } else if (mode === 'ghost') {
-                delayBuf[delayIdx] = pitched;
-                const readD = (delayIdx - 2400 + delayBuf.length) % delayBuf.length;
-                const delayed = delayBuf[readD];
-                delayIdx = (delayIdx + 1) % delayBuf.length;
-                outSample = Math.tanh((pitched * 0.7 + delayed * 0.45) * 1.2) * 0.85;
-            } else { // natural
-                outSample = inSample;
-            }
-
-            outputData[i] = isNaN(outSample) ? 0 : outSample;
-
-            writeIdx = (writeIdx + 1) % BUF_SIZE;
-            phase0 = (phase0 + 1) % GRAIN_SIZE;
-            phase1 = (phase1 + 1) % GRAIN_SIZE;
-        }
-    };
-
-    voiceSourceNode.connect(voiceScriptNode);
-    voiceScriptNode.connect(voiceDestNode);
-    voiceScriptNode.connect(voiceMonitorGain);
-
-    voiceProcessedStream = voiceDestNode.stream;
-    localMediaStream = voiceProcessedStream;
-    return voiceProcessedStream;
-}
-
-async function startVoiceTestPreview() {
-    if (isVoiceTestActive) return;
-    try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-            audio: {
-                echoCancellation: true,
-                noiseSuppression: true,
-                autoGainControl: true
-            }
-        });
-        await createVoiceProcessedStream(stream, currentVoiceMask);
-        if (voiceMonitorGain) {
-            voiceMonitorGain.gain.value = 1.0;
-        }
-
-        const vuMeter = document.getElementById('voice-test-vu-meter');
-        const testIcon = document.getElementById('test-voice-icon');
-        const testText = document.getElementById('test-voice-text');
-        const testTip = document.getElementById('voice-test-tip');
-        const testBtn = document.getElementById('btn-test-voice-mask');
-        if (testTip) testTip.style.display = 'block';
-        if (testIcon) testIcon.textContent = '⏹️';
-        if (testText) testText.textContent = 'STOP TEST';
-        if (testBtn) testBtn.style.background = 'rgba(255, 0, 255, 0.25)';
-
-        isVoiceTestActive = true;
-
-        if (voiceTestAnalyser) {
-            const dataArray = new Uint8Array(voiceTestAnalyser.fftSize);
-            const renderMeter = () => {
-                if (!isVoiceTestActive || !voiceTestAnalyser) return;
-                voiceTestAnalyser.getByteTimeDomainData(dataArray);
-                let sum = 0;
-                for (let i = 0; i < dataArray.length; i++) {
-                    const val = (dataArray[i] - 128) / 128;
-                    sum += val * val;
+            if (!(fileTransfer && fileTransfer.completed)) {
+                if (magicStatus) {
+                    magicStatus.textContent = 'Connection lost.';
+                    magicStatus.style.color = 'var(--neon-red)';
                 }
-                const rms = Math.sqrt(sum / dataArray.length);
-                const pct = Math.min(100, Math.round(rms * 450));
-                if (vuMeter) vuMeter.style.width = pct + '%';
-                voiceTestAnimFrameId = requestAnimationFrame(renderMeter);
-            };
-            voiceTestAnimFrameId = requestAnimationFrame(renderMeter);
-        }
-    } catch(err) {
-        console.warn("Could not start voice test preview:", err);
-        showToast("Microphone access denied for preview.", "error");
-        stopVoiceTestPreview();
-    }
-}
-
-function stopVoiceTestPreview() {
-    if (!isVoiceTestActive && !voiceAudioContext) return;
-    cleanupVoiceProcessor();
-}
-
-function openCallSetupModal(targetId, targetAlias = 'Peer', targetColor = 'var(--neon-green)') {
-    if (!targetId) {
-        showToast("No target peer selected for Comm-Link.");
-        return;
-    }
-    if (targetId === (peer ? peer.id : null)) {
-        showToast("Cannot call yourself.");
-        return;
-    }
-    if (currentCall) {
-        cyberConfirm("A call is already active. Disconnect and start a new Comm-Link?", "CALL IN PROGRESS").then(drop => {
-            if (drop) {
-                endCommLink();
-                openCallSetupModal(targetId, targetAlias, targetColor);
             }
         });
-        return;
-    }
-
-    pendingCallTarget = { targetId, targetAlias, targetColor };
-
-    const callSetupTarget = document.getElementById('call-setup-target');
-    if (callSetupTarget) {
-        callSetupTarget.textContent = 'CALLING: ' + (targetAlias || 'PEER').toUpperCase();
-    }
-
-    // Highlight current active voice mask card
-    document.querySelectorAll('.voice-mask-card').forEach(card => {
-        if (card.getAttribute('data-mode') === currentVoiceMask) {
-            card.classList.add('active');
-        } else {
-            card.classList.remove('active');
-        }
-    });
-
-    stopVoiceTestPreview();
-
-    const callSetupModal = document.getElementById('call-setup-modal');
-    if (callSetupModal) {
-        callSetupModal.classList.remove('hidden');
-    }
-}
-
-function closeCallSetupModal() {
-    stopVoiceTestPreview();
-    const callSetupModal = document.getElementById('call-setup-modal');
-    if (callSetupModal) {
-        callSetupModal.classList.add('hidden');
-    }
-    pendingCallTarget = null;
-}
-
-async function confirmCallSetup() {
-    if (!pendingCallTarget) return;
-    const { targetId, targetAlias, targetColor } = pendingCallTarget;
-    closeCallSetupModal();
-    await initiateCommLink(targetId, targetAlias, targetColor, currentVoiceMask);
-}
-
-function setupCallHandlers(call) {
-    if (!call) return;
-    if (activeCallBanner) activeCallBanner.classList.remove('hidden');
-    
-    call.on('stream', (remoteStream) => {
-        if (commLinkAudio) {
-            commLinkAudio.srcObject = remoteStream;
-            commLinkAudio.play().catch(e => {
-                console.warn("Autoplay audio blocked, user click will unlock:", e);
-                const unlock = () => {
-                    if (commLinkAudio) commLinkAudio.play().catch(() => {});
-                    window.removeEventListener('click', unlock);
-                };
-                window.addEventListener('click', unlock);
-            });
-        }
-    });
-    
-    call.on('close', () => {
-        showToast("Comm-Link ended.");
-        endCommLink();
-    });
-
-    call.on('error', (err) => {
-        console.error("Comm-Link call error:", err);
-        showToast("Comm-Link disconnected.");
-        endCommLink();
     });
 }
 
-function stopHostCaptureForLock() {
-    // Voice-mask previews can own a raw microphone track and AudioContext even
-    // when no call is active. Release those before closing per-guest calls.
-    if (typeof cleanupVoiceProcessor === 'function') {
-        try { cleanupVoiceProcessor(); } catch(e) {}
-    }
-    if ((typeof isScreenSharing !== 'undefined' && isScreenSharing) ||
-        (typeof localScreenStream !== 'undefined' && localScreenStream)) {
-        if (typeof stopScreenSharing === 'function') {
-            try { stopScreenSharing(); } catch(e) {}
-        }
-        // Fallback for a failed stopScreenSharing call: never leave a capture
-        // track live behind a locked session.
-        if (typeof localScreenStream !== 'undefined' && localScreenStream) {
-            try { localScreenStream.getTracks().forEach(t => t.stop()); } catch(e) {}
-            localScreenStream = null;
-        }
-        if (typeof isScreenSharing !== 'undefined') isScreenSharing = false;
-    }
-    if (typeof localMediaStream !== 'undefined' && localMediaStream) {
-        try { localMediaStream.getTracks().forEach(t => t.stop()); } catch(e) {}
-        localMediaStream = null;
-    }
-    if (typeof inIntercom !== 'undefined') inIntercom = false;
-    if (typeof btnIntercom !== 'undefined' && btnIntercom) {
-        btnIntercom.style.color = '';
-        btnIntercom.style.borderColor = '';
-    }
-    if (typeof localAudioStream !== 'undefined' && localAudioStream) {
-        try { localAudioStream.getTracks().forEach(t => t.stop()); } catch(e) {}
-        localAudioStream = null;
-    }
-    if (typeof activeCalls !== 'undefined' && activeCalls) {
-        Object.keys(activeCalls).forEach(id => {
-            if (typeof cleanupAudio === 'function') { try { cleanupAudio(id); } catch(e) {} }
-            else {
-                try { activeCalls[id].close(); } catch(e) {}
-                delete activeCalls[id];
-            }
-        });
-    }
-    if (typeof intercomUsers !== 'undefined' && intercomUsers && typeof intercomUsers.clear === 'function') {
-        intercomUsers.clear();
-    }
-    if (typeof window.stopSwarmEmulator === 'function') {
-        try { window.stopSwarmEmulator(); } catch(e) {}
-    }
-    if (typeof nativeDecryptedCache !== 'undefined' && nativeDecryptedCache) {
-        nativeDecryptedCache.clear();
-    }
-}
-
-function revokeHostMediaForConnection(peerId) {
-    if (!peerId) return;
-    if (typeof activeScreenCalls !== 'undefined' && activeScreenCalls && activeScreenCalls[peerId]) {
-        try { activeScreenCalls[peerId].close(); } catch(e) {}
-        delete activeScreenCalls[peerId];
-    }
-    if (typeof currentCall !== 'undefined' && currentCall && currentCall.peer === peerId) {
-        try { currentCall.close(); } catch(e) {}
-        currentCall = null;
-        try { endCommLink(); } catch(e) {}
-    }
-    if (typeof intercomUsers !== 'undefined' && intercomUsers) {
-        intercomUsers.delete(peerId);
-    }
-    if (typeof cleanupAudio === 'function') {
-        try { cleanupAudio(peerId); } catch(e) {}
-    }
-    if (typeof currentScreenSharerId !== 'undefined' && currentScreenSharerId === peerId) {
-        currentScreenSharerId = null;
-        if (typeof closeScreenShareViewer === 'function') { try { closeScreenShareViewer(); } catch(e) {} }
-    }
-}
-
-function endCommLink() {
-    if (currentCall) {
-        try { currentCall.close(); } catch(e) {}
-        currentCall = null;
-    }
-    cleanupVoiceProcessor();
-    if (commLinkAudio) {
-        try {
-            commLinkAudio.pause();
-            commLinkAudio.srcObject = null;
-        } catch(e) {}
-    }
-    if (activeCallBanner) activeCallBanner.classList.add('hidden');
-
-    isCallMuted = false;
-    const callMuteLabel = document.getElementById('call-mute-label');
-    const btnCallMute = document.getElementById('btn-call-mute');
-    if (callMuteLabel) callMuteLabel.textContent = 'MUTE';
-    if (btnCallMute) {
-        btnCallMute.style.borderColor = 'rgba(255, 255, 255, 0.25)';
-        btnCallMute.style.color = 'var(--text-main)';
-    }
-
-    const incomingModal = document.getElementById('incoming-call-modal');
-    if (incomingModal) incomingModal.classList.add('hidden');
-}
-
-async function handleIncomingCall(call) {
-    if (typeof isHost !== 'undefined' && isHost) {
-        const isAuthPeer = Array.isArray(connections) && connections.some(c => c.peer === call.peer && c.isAuthenticated);
-        if (!isAuthPeer) {
-            try { call.close(); } catch (e) {}
-            return;
-        }
-    } else {
-        const isHostCaller = !!(hostConnection && hostConnection.open && call.peer === hostConnection.peer && isClientAuthenticated);
-        const isAuthGuestCaller = isClientAuthenticated && isSwarmPeerAuthorized(call.peer);
-        if (!isHostCaller && !isAuthGuestCaller) {
-            try { call.close(); } catch (e) {}
-            return;
-        }
-    }
-
-    if (call.metadata && call.metadata.type === 'SCREEN_SHARE') {
-        call.answer();
-        let streamRelayed = false;
-
-        const attachStream = (remoteStream) => {
-            if (!remoteStream) return;
-            if (typeof openScreenShareViewer === 'function') {
-                openScreenShareViewer(remoteStream, call.metadata.sharerName || 'Peer', call.peer, false);
-            }
-        };
-
-        if (call.remoteStream) {
-            attachStream(call.remoteStream);
-        }
-
-        call.on('stream', (remoteStream) => {
-            attachStream(remoteStream);
-            if (typeof isHost !== 'undefined' && isHost && !streamRelayed) {
-                streamRelayed = true;
-                connections.filter(c => c.open && c.isAuthenticated && c.peer !== call.peer).forEach(c => {
-                    const relayCall = peer.call(c.peer, remoteStream, {
-                        metadata: { type: 'SCREEN_SHARE', sharerName: call.metadata.sharerName, sharerId: call.metadata.sharerId }
-                    });
-                    if (relayCall) {
-                        activeScreenCalls[c.peer] = relayCall;
-                        if (typeof optimizeScreenShareCall === 'function') optimizeScreenShareCall(relayCall);
-                    }
-                });
-            }
-        });
-        call.on('close', () => {
-            if (typeof closeScreenShareViewer === 'function') closeScreenShareViewer();
-            if (typeof isHost !== 'undefined' && isHost && !isScreenSharing && typeof activeScreenCalls !== 'undefined') {
-                Object.values(activeScreenCalls).forEach(rc => {
-                    try { rc.close(); } catch (e) {}
-                });
-                activeScreenCalls = {};
-                connections.forEach(c => {
-                    if (c.open && c.isAuthenticated && c.peer !== call.peer) {
-                        safeSend(c, { type: 'SCREEN_SHARE_STOPPED' });
-                    }
-                });
-            }
-            showToast("Screen stream ended by presenter.", "info");
-        });
-        call.on('error', (err) => {
-            console.warn("Screen share call error:", err);
-        });
-        return;
-    }
-
-    if (call.metadata && call.metadata.type === 'EMULATOR') {
-        call.answer();
-        call.on('stream', (remoteStream) => {
-            if (window.handleEmulatorStream) {
-                window.handleEmulatorStream(remoteStream);
-            }
-        });
-        return;
-    }
-
-    if (inIntercom && call.metadata && call.metadata.type === 'INTERCOM') {
-        if (localAudioStream) {
-            call.answer(localAudioStream);
-            call.on('stream', (remoteStream) => playAudioStream(remoteStream, call.peer));
-            call.on('close', () => cleanupAudio(call.peer));
-            activeCalls[call.peer] = call;
-        } else {
-            try { call.close(); } catch(e) {}
-        }
-        return;
-    }
-
-    const callerName = (call.metadata && call.metadata.callerName) ||
-                       (activePeers[call.peer] && activePeers[call.peer].alias) ||
-                       (isHost ? 'Guest' : 'Host');
-
-    playCyberChime(580, 'sine', 0.25);
-    setTimeout(() => playCyberChime(720, 'sine', 0.3), 300);
-
-    const incomingModal = document.getElementById('incoming-call-modal');
-    const callerInfo = document.getElementById('incoming-caller-info');
-    const voiceSelect = document.getElementById('incoming-voice-mask-select');
-    const btnAccept = document.getElementById('btn-accept-incoming-call');
-    const btnDecline = document.getElementById('btn-decline-incoming-call');
-
-    let userDecision = null;
-    if (incomingModal && callerInfo && btnAccept && btnDecline) {
-        callerInfo.textContent = `Encrypted Comm-Link from "${callerName}"`;
-        if (voiceSelect) voiceSelect.value = currentVoiceMask || 'robotic';
-        incomingModal.classList.remove('hidden');
-
-        userDecision = await new Promise((resolve) => {
-            const onAccept = () => {
-                cleanup();
-                const chosenMask = voiceSelect ? voiceSelect.value : currentVoiceMask;
-                resolve({ accepted: true, mask: chosenMask });
-            };
-            const onDecline = () => {
-                cleanup();
-                resolve({ accepted: false });
-            };
-            const onClose = () => {
-                cleanup();
-                resolve({ accepted: false, remoteCancelled: true });
-            };
-
-            function cleanup() {
-                btnAccept.removeEventListener('click', onAccept);
-                btnDecline.removeEventListener('click', onDecline);
-                call.off('close', onClose);
-                incomingModal.classList.add('hidden');
-            }
-
-            btnAccept.addEventListener('click', onAccept);
-            btnDecline.addEventListener('click', onDecline);
-            call.on('close', onClose);
-        });
-    } else {
-        const accept = await cyberConfirm(
-            `Incoming encrypted voice Comm-Link from "${callerName}". Would you like to connect?`,
-            `INCOMING COMM-LINK: ${callerName}`
-        );
-        userDecision = { accepted: accept, mask: currentVoiceMask };
-    }
-
-    if (!userDecision || !userDecision.accepted) {
-        try { call.close(); } catch(e) {}
-        if (userDecision && userDecision.remoteCancelled) {
-            showToast(`Comm-Link from ${callerName} cancelled by caller.`);
-        } else {
-            showToast(`Comm-Link from ${callerName} declined.`);
-        }
-        return;
-    }
-
-    currentVoiceMask = userDecision.mask || currentVoiceMask || 'robotic';
-
-    if (currentCall && currentCall !== call) {
-        try { currentCall.close(); } catch (e) {}
-        currentCall = null;
-    }
-
-    let rawStream = null;
-    try {
-        rawStream = await navigator.mediaDevices.getUserMedia({
-            audio: {
-                echoCancellation: true,
-                noiseSuppression: true,
-                autoGainControl: true
-            }
-        });
-    } catch(err) {
-        console.warn("Receiver microphone unavailable, connecting in Listen-Only mode:", err);
-        showToast("Connected in Listen-Only mode (Microphone unavailable).");
-    }
-
-    try {
-        if (rawStream) {
-            const processedStream = await createVoiceProcessedStream(rawStream, currentVoiceMask);
-            call.answer(processedStream);
-        } else {
-            call.answer();
-        }
-        currentCall = call;
-        openWhisper(call.peer, callerName, 'var(--neon-green)');
-        setupCallHandlers(call);
-
-        const callLiveVoiceSelect = document.getElementById('call-live-voice-select');
-        if (callLiveVoiceSelect) {
-            callLiveVoiceSelect.value = currentVoiceMask;
-        }
-        isCallMuted = false;
-        const callMuteLabel = document.getElementById('call-mute-label');
-        if (callMuteLabel) callMuteLabel.textContent = 'MUTE';
-
-        showToast(`Comm-Link established with ${callerName}! Mask: ${getVoiceMaskLabel(currentVoiceMask)}`);
-    } catch(e) {
-        console.error("Failed to answer call:", e);
-        try { call.close(); } catch(err) {}
-        showToast("Comm-Link connection failed.");
-        endCommLink();
-    }
-}
-
-async function initiateCommLink(targetId, targetAlias = 'Peer', targetColor = 'var(--neon-green)', voiceMask = currentVoiceMask) {
-    if (!targetId) {
-        showToast("No target peer selected for Comm-Link.");
-        return;
-    }
-    if (targetId === (peer ? peer.id : null)) {
-        showToast("Cannot call yourself.");
-        return;
-    }
-
-    if (currentCall) {
-        const dropCurrent = await cyberConfirm("A call is already active. Disconnect and start a new Comm-Link?", "CALL IN PROGRESS");
-        if (!dropCurrent) return;
-        endCommLink();
-    }
-
-    currentVoiceMask = voiceMask || currentVoiceMask || 'robotic';
-
-    let rawStream = null;
-    try {
-        rawStream = await navigator.mediaDevices.getUserMedia({
-            audio: {
-                echoCancellation: true,
-                noiseSuppression: true,
-                autoGainControl: true
-            }
-        });
-    } catch(e) {
-        console.error("Microphone access denied:", e);
-        await cyberAlert("Microphone access is required to transmit your voice. Please enable microphone permissions in your browser.", "COMM-LINK ACCESS DENIED", true);
-        return;
-    }
-
-    openWhisper(targetId, targetAlias, targetColor);
-    showToast(`Calling ${targetAlias} with ${getVoiceMaskLabel(currentVoiceMask)}...`);
-
-    try {
-        const processedStream = await createVoiceProcessedStream(rawStream, currentVoiceMask);
-        currentCall = peer.call(targetId, processedStream, {
-            metadata: {
-                type: 'comm_link',
-                callerId: peer.id,
-                callerName: getMyAlias()
-            }
-        });
-        setupCallHandlers(currentCall);
-
-        const callLiveVoiceSelect = document.getElementById('call-live-voice-select');
-        if (callLiveVoiceSelect) {
-            callLiveVoiceSelect.value = currentVoiceMask;
-        }
-        isCallMuted = false;
-        const callMuteLabel = document.getElementById('call-mute-label');
-        if (callMuteLabel) callMuteLabel.textContent = 'MUTE';
-    } catch(e) {
-        console.error("peer.call failed:", e);
-        await cyberAlert("Failed to establish P2P call: " + e.message, "COMM-LINK ERROR", true);
-        endCommLink();
-    }
-}
-
-// Android/Chromium Share Target files stay queued until the host's local file
-// library has saved them. Stable row IDs make a retry after a reload harmless.
-async function importPendingShareFiles() {
-    const db = await new Promise((resolve, reject) => {
-        const req = indexedDB.open('LocalCastShareDB', 1);
-        req.onupgradeneeded = () => {
-            if (!req.result.objectStoreNames.contains('shares')) req.result.createObjectStore('shares');
-        };
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error);
-    });
-    try {
-        const transactBatches = (transform, migrateLegacy = false) => new Promise((resolve, reject) => {
-            const tx = db.transaction('shares', 'readwrite');
-            const store = tx.objectStore('shares');
-            let result = [];
-            const get = store.get('pending_batches');
-            get.onsuccess = () => {
-                const batches = Array.isArray(get.result) ? get.result : [];
-                if (!migrateLegacy) {
-                    result = transform(batches);
-                    store.put(result, 'pending_batches');
-                    return;
-                }
-                const legacy = store.get('pending_files');
-                legacy.onsuccess = () => {
-                    if (Array.isArray(legacy.result) && legacy.result.length) {
-                        batches.push({ id: crypto.randomUUID(), files: legacy.result });
-                        store.delete('pending_files');
-                        store.put(batches, 'pending_batches');
-                    }
-                    result = batches;
-                };
-            };
-            tx.oncomplete = () => resolve(result);
-            tx.onabort = () => reject(tx.error);
-            tx.onerror = () => reject(tx.error);
-        });
-        const batches = await transactBatches(null, true);
-        if (!batches.length || !isHost) return;
-        const added = [];
-        for (const batch of batches) {
-            for (const [index, file] of (batch.files || []).entries()) {
-                if (!file || typeof file.arrayBuffer !== 'function') continue;
-                const id = 'share_' + batch.id + '_' + index;
-                if (vfs.findNode(id)) continue;
-                let thumbnail = null, sha256 = null;
-                try { thumbnail = await generateThumbnail(file); } catch (e) {}
-                try { sha256 = await computeSha256Hex(file); } catch (e) {}
-                added.push(vfs.addNode(vfs.root, {
-                    id, name: file.name || 'shared_file', type: 'file',
-                    size: file.size || 0, mime: file.type || 'application/octet-stream',
-                    fileObj: file, thumbnail, sha256, createdAt: Date.now()
-                }));
-            }
-        }
-        if (added.length && !await saveVFSToDB(true)) {
-            const addedIds = new Set(added.map(node => node.id));
-            vfs.root.children = vfs.root.children.filter(node => !addedIds.has(node.id));
-            renderHostExplorer();
-            showToast('Could not save shared files. They are still queued; free some storage and reopen Local-Cast.', 'warning');
-            return;
-        }
-        const finished = new Set(batches.map(batch => batch.id));
-        await transactBatches(current => current.filter(batch => !finished.has(batch.id)));
-        renderHostExplorer();
-        broadcastTree();
-        if (added.length) showToast(`Imported ${added.length} shared file(s)!`, 'success');
-    } finally {
-        db.close();
-    }
-}
 
 // --- HOST LOGIC ---
 async function initHost() {
@@ -3513,15 +2639,9 @@ async function initHost() {
     renderHostExplorer();
     
     try {
-        const savedRoot = await localforage.getItem("vfs_root");
-        if (savedRoot) {
-            function linkParents(node, parent) {
-                node.parent = parent;
-                if (node.children) node.children.forEach(c => linkParents(c, node));
-            }
-            linkParents(savedRoot, null);
-            vfs.root = savedRoot;
-            vfs.currentDir = vfs.root;
+        // initDB has already restored the tree and pruned expired files.
+        // Reading it again can bring expired entries back during a slow write.
+        if (vfs.root.children.length) {
 
             // Backfill missing thumbnails for existing media files
             (async () => {
@@ -3845,7 +2965,7 @@ async function initHost() {
         
         conn.on('data', async (data) => {
             if (!data || typeof data !== 'object') return;
-            if (window.handlePluginMessage) window.handlePluginMessage(data);
+            if (window.handlePluginMessage && conn.isAuthenticated) window.handlePluginMessage(data, conn);
             if (data.type === 'ECDH_KEY_EXCHANGE') {
                 e2eeCapablePeers.add(conn.peer);
                 handlePeerEcdhKey(conn.peer, data.publicKey).then(key => {
@@ -4417,6 +3537,7 @@ async function initHost() {
                     const permEl = document.querySelector('input[name="vault-permission"]:checked');
                     const permission = permEl ? permEl.value : 'read';
                     guestNativePermissions[conn.peer] = permission;
+                    if (conn.permissions) conn.permissions.nativeVaultWrite = permission === 'write';
                     
                     hostOtpDisplayModal.classList.remove('hidden');
                     
@@ -4515,12 +3636,17 @@ async function initHost() {
                     conn.send({ type: 'ALERT', message: 'Encrypted upload required.' });
                     return;
                 }
-                if (conn.permissions && conn.permissions.upload) {
-                    let targetNode = vfs.currentDir;
-                    if (data.targetFolderId) {
-                        const found = vfs.findNode(data.targetFolderId);
-                        if (found && found.type === 'folder') targetNode = found;
-                    }
+                let uploadTargetNode = vfs.currentDir;
+                if (data.targetFolderId) {
+                    const found = vfs.findNode(data.targetFolderId);
+                    if (found && found.type === 'folder') uploadTargetNode = found;
+                }
+                const uploadTargetIsNative = isNativeVaultTarget(uploadTargetNode);
+                const canUploadHere = uploadTargetIsNative
+                    ? guestNativePermissions[conn.peer] === 'write'
+                    : !!(conn.permissions && conn.permissions.upload);
+                if (canUploadHere) {
+                    const targetNode = uploadTargetNode;
                     if (!isNodeAuthorizedForConnection(targetNode, conn)) {
                         conn.send({ type: 'ALERT', message: 'Upload rejected: Target folder is locked or unauthorized.' });
                         return;
@@ -4550,8 +3676,10 @@ async function initHost() {
                     createTransferItem(data.id, safeName, 'download', { totalChunks, totalSize: incomingTransfers[data.id].size, initialState: 'receiving' });
                 }
             } else if (data.type === 'CLIENT_UPLOAD_CHUNK' && conn.isAuthenticated) {
-                if (!conn.permissions || !conn.permissions.upload) return;
                 const transfer = incomingTransfers[data.id];
+                const hasUploadPermission = !!(conn.permissions && conn.permissions.upload);
+                const hasNativeWritePermission = !!(transfer && guestNativePermissions[conn.peer] === 'write');
+                if (!hasUploadPermission && !hasNativeWritePermission) return;
                 if (transfer && transfer.e2ee && !data.e2ee) {
                     console.warn('Rejected unencrypted upload chunk for E2EE transfer:', data.id);
                     return;
@@ -4608,7 +3736,7 @@ async function initHost() {
                                 if (!folderName) continue;
                                 let existing = current.children.find(c => c.type === 'folder' && c.name === folderName);
                                 if (!existing) {
-                                    existing = { id: 'folder_' + Math.random().toString(36).substr(2), name: folderName, type: 'folder', children: [], parent: current };
+                                    existing = { id: 'folder_' + Math.random().toString(36).substr(2), name: folderName, type: 'folder', children: [], parent: current, createdAt: Date.now() };
                                     current.children.push(existing);
                                 }
                                 current = existing;
@@ -4635,8 +3763,14 @@ async function initHost() {
                                         conn.send({ type: 'ALERT', message: `Upload rejected: SHA-256 verification failed for "${transfer.name}".` });
                                         return;
                                     }
-                                } catch (e) {}
+                                } catch (e) {
+                                    failTransfer(data.id, 'CHECKSUM_UNAVAILABLE');
+                                    conn.send({ type: 'ALERT', message: 'Upload rejected: unable to calculate SHA-256.' });
+                                    return;
+                                }
                             }
+                            const matchedUpload = !!transfer.expectedSha256 && verifiedHash === transfer.expectedSha256;
+                            const uploadHash = verifiedHash;
 
                             let finalFileObj = fileObj;
                             let isEncrypted = false;
@@ -4712,8 +3846,8 @@ async function initHost() {
                             }
 
                             const storedSize = finalFileObj ? finalFileObj.size : fileBlob.size;
-                            current.children.push({ id: newId, name: transfer.name, type: 'file', size: storedSize, mime: transfer.mime, fileObj: finalFileObj, sha256: verifiedHash, parent: current, thumbnail: transfer.thumbnail, isEncrypted, salt, iv, nativeHandle, isNative });
-                            finishTransfer(data.id, { verified: true, sha256: verifiedHash, encrypted: isEncrypted, size: storedSize });
+                            current.children.push({ id: newId, name: transfer.name, type: 'file', size: storedSize, mime: transfer.mime, fileObj: finalFileObj, sha256: verifiedHash, parent: current, thumbnail: transfer.thumbnail, createdAt: Date.now(), isEncrypted, salt, iv, nativeHandle, isNative });
+                            finishTransfer(data.id, { verified: matchedUpload, sha256: uploadHash, encrypted: isEncrypted, size: storedSize });
                             saveVFSToDB();
                             renderHostExplorer();
                             broadcastTree();
@@ -4842,9 +3976,7 @@ async function initHost() {
                     if (isNative && guestNativePermissions[conn.peer] !== 'write') {
                         safeSend(conn, { type: 'ALERT', message: 'Delete failed: Read-only access to Native Vault.' });
                     } else if (node && node.parent && !node.isNativeRoot && isNodeAuthorizedForConnection(node, conn)) {
-                        const fileItems = typeof collectSubtreeFileIds === 'function' ? collectSubtreeFileIds(node) : [];
-                        if (typeof purgeSwarmCacheForFileIds === 'function' && fileItems.length) purgeSwarmCacheForFileIds(fileItems);
-                        node.parent.children = node.parent.children.filter(c => c.id !== data.id);
+                        deleteHostNodesByIds([data.id]);
                         saveVFSToDB();
                         renderHostExplorer();
                         broadcastTree();
@@ -5136,10 +4268,7 @@ function broadcastTree(immediate = false) {
 }
 
 async function generateZipBlob(targetConn = null) {
-    if (typeof JSZip === 'undefined' && window.LocalCastLazyLoader) {
-        await window.LocalCastLazyLoader.load('jszip');
-    }
-    const zip = new JSZip();
+    const zip = await createLocalCastArchive();
     const isBurnNode = (n) => (window.LocalCastVault && typeof window.LocalCastVault.isNodeBurnProtected === 'function')
         ? window.LocalCastVault.isNodeBurnProtected(n)
         : !!(n && (n.isBurn || n.burnMaxDownloads || n.burnExpiresAt));
@@ -5159,12 +4288,8 @@ async function generateZipBlob(targetConn = null) {
                 const newFolder = currentZipFolder.folder(child.name);
                 await addNodeToZip(child, newFolder);
             } else if (child.type === 'file') {
-                try {
-                    const blob = await getDecryptedFileObj(child);
-                    if (blob) currentZipFolder.file(child.name, blob);
-                } catch (e) {
-                    if (child.fileObj) currentZipFolder.file(child.name, child.fileObj);
-                }
+                const blob = await getDecryptedFileObj(child);
+                if (blob) currentZipFolder.file(child.name, blob);
             }
         }
     }
@@ -5583,7 +4708,7 @@ async function processFiles(files) {
                 let folderName = parts[i];
                 let existing = current.children.find(c => c.type === 'folder' && c.name === folderName);
                 if (!existing) {
-                    existing = { id: 'folder_' + Math.random().toString(36).substr(2), name: folderName, type: 'folder', children: [], parent: current };
+                    existing = { id: 'folder_' + Math.random().toString(36).substr(2), name: folderName, type: 'folder', children: [], parent: current, createdAt: Date.now() };
                     vfs.addNode(current, existing);
                 }
                 current = existing;
@@ -5784,474 +4909,6 @@ function configureContextMenuForTarget(node, isHost) {
     }
 }
 
-function navigateHostExplorer(node, { returnFocusId = null } = {}) {
-    if (!node) return;
-    vfs.currentDir = node;
-    lastSelectedHostIndex = -1;
-    if (hostExplorerGrid) {
-        if (returnFocusId) hostExplorerGrid.dataset.focusId = returnFocusId;
-        hostExplorerGrid.dataset.focusPending = '1';
-    }
-    renderHostExplorer();
-}
-
-// Presentation only: actual room content, auth state, and transfer records remain the source of truth.
-function guideText(id, text) {
-    const el = document.getElementById(id);
-    if (el && el.textContent !== text) el.textContent = text;
-}
-
-function renderGuidedSendFiles() {
-    const folder = vfs.currentDir || vfs.root;
-    const count = (folder.children || []).filter(item => !item.isHidden).length;
-    guideText('guide-send-files', count
-        ? `${count} ${count === 1 ? 'item' : 'items'} in the current folder.`
-        : 'Choose files, a folder, or drag them here.');
-}
-
-function renderGuidedSendPeers() {
-    const count = new Set(connections.filter(c => c.open && c.isAuthenticated).map(c => c.peer)).size;
-    guideText('guide-send-peers', count
-        ? `${count} ${count === 1 ? 'device' : 'devices'} joined. Wait for the recipient to finish.`
-        : 'Waiting for someone to join the room.');
-}
-
-function renderGuidedGuestFiles() {
-    if (!hostConnection || !hostConnection.open || !isClientAuthenticated) {
-        guideText('guide-receive-files', 'Waiting for room access and the host’s file list.');
-        return;
-    }
-    const count = clientCurrentDir?.children?.length || 0;
-    if (!clientCurrentDir) {
-        guideText('guide-receive-files', 'Joined. Waiting for the host’s file list.');
-    } else {
-        guideText('guide-receive-files', count
-            ? `Joined. ${count} ${count === 1 ? 'item' : 'items'} listed in this folder.`
-            : 'Joined. No items are listed in this folder yet.');
-    }
-}
-
-function scheduleGuidedTransferProgress() {
-    if (scheduleGuidedTransferProgress.frame) return;
-    scheduleGuidedTransferProgress.frame = requestAnimationFrame(() => {
-        scheduleGuidedTransferProgress.frame = 0;
-        const side = isHost ? 'send' : 'receive';
-        const box = document.getElementById(`guide-${side}-transfer`);
-        const progress = document.getElementById(`guide-${side}-progress`);
-        if (!box || !progress) return;
-        // Do not reveal potentially private names after a guest loses room access.
-        const list = (isHost || (hostConnection?.open && isClientAuthenticated))
-            ? Object.values(activeTransfers).filter(tx => !String(tx.id).startsWith('local_') && tx.type === (isHost ? 'upload' : 'download')).reverse()
-            : [];
-        const terminal = new Set(['complete', 'failed', 'canceled']);
-        const current = list.find(tx => !terminal.has(tx.state)) || list[0];
-        box.hidden = !current;
-        if (!current) {
-            guideText(`guide-${side}-transfer-status`, '');
-            progress.hidden = true;
-            return;
-        }
-        const labels = {
-            connecting: 'Connecting', sending: 'Sending', receiving: 'Receiving',
-            verifying: 'Verifying file', decrypting: 'Unlocking file',
-            awaiting_password: 'Password needed in the transfer panel',
-            ready_to_save: 'Ready to save in the transfer panel',
-            complete: isHost ? 'Send finished on this device' : 'File received by this browser',
-            canceled: 'Transfer canceled', failed: 'Transfer failed'
-        };
-        guideText(`guide-${side}-transfer-status`,
-            `${labels[current.state] || 'Transfer'}: ${current.name || 'file'}`);
-        const hasBytes = ['sending', 'receiving'].includes(current.state) && current.totalSize > 0;
-        progress.hidden = !hasBytes;
-        if (hasBytes) progress.value = Math.min(100, Math.floor(current.bytes * 100 / current.totalSize));
-    });
-}
-
-function renderHostExplorer() {
-    renderGuidedSendFiles();
-    const hadGridFocus = !!hostExplorerGrid && hostExplorerGrid.contains(document.activeElement);
-    const shouldRestoreFocus = hadGridFocus || (!!hostExplorerGrid && hostExplorerGrid.dataset.focusPending === '1');
-    if (hostExplorerGrid) delete hostExplorerGrid.dataset.focusPending;
-    if (hostExplorerGrid) hostExplorerGrid.classList.toggle('list-view', isListView);
-    renderBreadcrumbs(vfs.currentDir, hostBreadcrumbs, (node, focusId) => {
-        navigateHostExplorer(node, { returnFocusId: focusId });
-    });
-    
-    hostExplorerGrid.innerHTML = '';
-    let itemsToRender = (vfs.currentDir.children || []).filter(c => !c.isHidden || hostRevealDeadDrops);
-    if (hostSearchQuery) {
-        itemsToRender = [];
-        searchVFS(vfs.root, hostSearchQuery, itemsToRender);
-    }
-    
-    if (itemsToRender.length === 0) {
-        if (hostSearchQuery) {
-            hostExplorerGrid.innerHTML = `<p style="color: var(--text-muted); padding: 1rem;">No matching files found</p>`;
-            if (shouldRestoreFocus) {
-                const search = document.getElementById('host-search');
-                if (search) search.focus();
-            }
-            return;
-        }
-        hostExplorerGrid.innerHTML = `
-            <div class="empty-drop-zone" id="empty-drop-zone">
-                <div class="empty-drop-icon">
-                    <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2">
-                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                        <polyline points="17 8 12 3 7 8"></polyline>
-                        <line x1="12" y1="3" x2="12" y2="15"></line>
-                    </svg>
-                </div>
-                <h3 class="empty-drop-title">DROP FILES OR FOLDERS ANYWHERE</h3>
-                <p class="empty-drop-subtitle">Stream media, preview PDFs, share notes, or arm self-destructing files directly browser-to-browser with zero cloud uploads.</p>
-                <div class="empty-drop-actions">
-                    <button type="button" class="custom-btn empty-drop-btn" id="empty-btn-upload-files" style="border-color: var(--neon-blue); color: var(--neon-blue);">📁 Upload Files</button>
-                    <button type="button" class="custom-btn empty-drop-btn" id="empty-btn-upload-folder" style="border-color: var(--neon-purple); color: var(--neon-purple);">📂 Upload Folder</button>
-                    <button type="button" class="custom-btn empty-drop-btn" id="empty-btn-join-room" style="border-color: var(--neon-green); color: var(--neon-green);">🔗 Join Room</button>
-                    <button type="button" class="custom-btn empty-drop-btn" id="empty-btn-load-lcroom" style="border-color: rgba(255,255,255,0.28); color: var(--text-main);">📦 Load .lcroom</button>
-                </div>
-            </div>`;
-        const eUpFiles = document.getElementById('empty-btn-upload-files');
-        const eUpFolder = document.getElementById('empty-btn-upload-folder');
-        const eJoin = document.getElementById('empty-btn-join-room');
-        const eLoad = document.getElementById('empty-btn-load-lcroom');
-        if (eUpFiles && fileInput) eUpFiles.addEventListener('click', () => fileInput.click());
-        if (eUpFolder && folderInput) eUpFolder.addEventListener('click', () => folderInput.click());
-        if (eJoin) eJoin.addEventListener('click', () => { if (typeof openJoinRoomModal === 'function') openJoinRoomModal(); });
-        if (eLoad) eLoad.addEventListener('click', () => {
-            const inp = document.getElementById('lcroom-import-input');
-            if (inp) inp.click();
-        });
-        if (shouldRestoreFocus) focusExplorerFallback(hostExplorerGrid, hostBreadcrumbs);
-        return;
-    }
-
-    if (sortSelectHost) {
-        itemsToRender = sortNodes(itemsToRender, sortSelectHost.value);
-    }
-    
-    itemsToRender.forEach(child => {
-        const item = document.createElement('div');
-        item.className = `file-item ${child.type}`;
-        item.setAttribute('data-id', child.id);
-        
-        const safeId = escapeHtml(child.id);
-        const safeName = escapeHtml(child.name);
-        const safeThumb = sanitizeThumbnailUrl(child.thumbnail);
-        const isFolderSecured = child.type === 'folder' && !!(child.isLocked || child.password || child.isVault || child.isNuclear);
-        const isFolderUnlocked = isFolderSecured && (!!unlockedVaults[child.id] || nuclearUnlocked.has(child.id));
-        let hostLockBadge = '';
-        if (isFolderSecured) {
-            hostLockBadge = isFolderUnlocked
-                ? '<rect x="15" y="15" width="8" height="8" fill="var(--bg-card)" stroke="none"></rect><rect x="16" y="18" width="6" height="4" rx="1" fill="var(--neon-green)" stroke="var(--neon-green)"></rect><path d="M17 16a2 2 0 0 1 4 0v0" stroke="var(--neon-green)"></path>'
-                : '<rect x="15" y="15" width="8" height="8" fill="var(--bg-card)" stroke="none"></rect><rect x="16" y="18" width="6" height="4" rx="1" fill="var(--neon-red)" stroke="var(--neon-red)"></rect><path d="M17 18V16a2 2 0 0 1 4 0v2" stroke="var(--neon-red)"></path>';
-        }
-        const icon = safeThumb ? `<div class="item-thumbnail" style="background-image: url('${safeThumb}');"></div>` : (child.type === 'folder' ? 
-            `<svg class="item-icon folder-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>${hostLockBadge}</svg>` : 
-            `<svg class="item-icon file-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><polyline points="13 2 13 9 20 9"></polyline></svg>`);
-            
-        const isBurnArmed = !!(child.isBurn || child.burnMaxDownloads || child.burnExpiresAt);
-        if (isBurnArmed) item.classList.add('burn-armed');
-        const burnIcon = isBurnArmed ? '🔥 ' : '';
-        const nuclearIcon = child.isNuclear ? '☢️ ' : '';
-        const burnBadgeHtml = renderBurnBadgeHtml(child);
-        const checkboxHtml = `<div class="item-select-checkbox" data-id="${safeId}" title="Select"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><polyline points="20 6 9 17 4 12"></polyline></svg></div>`;
-        const progressHtml = `<div class="item-progress-track hidden" id="item-prog-track-${safeId}"><div class="item-progress-fill" id="item-prog-fill-${safeId}"></div></div><span class="item-progress-text hidden" id="item-prog-text-${safeId}">0%</span>`;
-        item.innerHTML = `${checkboxHtml}${icon}<div class="item-name" title="${safeName}">${burnIcon}${nuclearIcon}${safeName}</div>${burnBadgeHtml}${progressHtml}`;
-        item.draggable = true;
-        
-        if (child.isHoneyPot) {
-            item.style.borderColor = '#ff00ff';
-            item.style.boxShadow = '0 0 10px #ff00ff';
-        }
-        if (child.isHidden) {
-            item.style.opacity = '0.5';
-            item.style.boxShadow = '0 0 10px var(--neon-purple)';
-        }
-        
-        if (selectedNodes.has(child.id)) item.classList.add('selected');
-
-        const chk = item.querySelector('.item-select-checkbox');
-        if (chk) {
-            chk.addEventListener('click', (e) => {
-                e.stopPropagation();
-                if (selectedNodes.has(child.id)) {
-                    selectedNodes.delete(child.id);
-                    item.classList.remove('selected');
-                } else {
-                    selectedNodes.add(child.id);
-                    item.classList.add('selected');
-                }
-                lastSelectedHostIndex = itemsToRender.indexOf(child);
-                updateBatchBar();
-            });
-        }
-        
-        item.addEventListener('click', (e) => {
-            const curIdx = itemsToRender.indexOf(child);
-            if (isSelectModeHost) {
-                if (selectedNodes.has(child.id)) {
-                    selectedNodes.delete(child.id);
-                    item.classList.remove('selected');
-                } else {
-                    selectedNodes.add(child.id);
-                    item.classList.add('selected');
-                }
-                lastSelectedHostIndex = curIdx;
-                updateBatchBar();
-                return;
-            }
-
-            if (e.shiftKey && lastSelectedHostIndex !== -1 && itemsToRender.length > 0) {
-                const start = Math.max(0, Math.min(lastSelectedHostIndex, curIdx));
-                const end = Math.min(itemsToRender.length - 1, Math.max(lastSelectedHostIndex, curIdx));
-                for (let i = start; i <= end; i++) {
-                    if (itemsToRender[i]) selectedNodes.add(itemsToRender[i].id);
-                }
-                const domItems = hostExplorerGrid.querySelectorAll('.file-item');
-                domItems.forEach((el, idx) => {
-                    if (idx >= start && idx <= end) el.classList.add('selected');
-                });
-                updateBatchBar();
-            } else if (e.metaKey || e.ctrlKey) {
-                if (selectedNodes.has(child.id)) {
-                    selectedNodes.delete(child.id);
-                    item.classList.remove('selected');
-                } else {
-                    selectedNodes.add(child.id);
-                    item.classList.add('selected');
-                }
-                lastSelectedHostIndex = curIdx;
-                updateBatchBar();
-            } else {
-                selectedNodes.clear();
-                document.querySelectorAll('#host-file-grid .file-item.selected').forEach(el => el.classList.remove('selected'));
-                selectedNodes.add(child.id);
-                item.classList.add('selected');
-                lastSelectedHostIndex = curIdx;
-                updateBatchBar();
-            }
-        });
-        
-        item.addEventListener('dragstart', (e) => {
-            if (!selectedNodes.has(child.id)) {
-                selectedNodes.clear();
-                document.querySelectorAll('#host-file-grid .file-item.selected').forEach(el => el.classList.remove('selected'));
-                selectedNodes.add(child.id);
-                item.classList.add('selected');
-                updateBatchBar();
-            }
-            e.dataTransfer.setData('application/json', JSON.stringify(Array.from(selectedNodes)));
-            e.dataTransfer.effectAllowed = 'move';
-        });
-        
-        if (child.type === 'folder') {
-            item.addEventListener('dragover', (e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                if (e.dataTransfer) e.dataTransfer.dropEffect = hasFilesTransfer(e) ? 'copy' : 'move';
-                item.style.borderColor = 'var(--neon-blue)';
-            });
-            item.addEventListener('dragleave', () => {
-                item.style.borderColor = child.isHoneyPot ? '#ff00ff' : 'transparent';
-            });
-            item.addEventListener('drop', async (e) => {
-                item.style.borderColor = child.isHoneyPot ? '#ff00ff' : 'transparent';
-                if (hasFilesTransfer(e)) {
-                    dragCounter = 0;
-                    if (dragOverlay) dragOverlay.classList.add('hidden');
-                    return; // Allow external file drop to bubble to document drop handler
-                }
-                e.preventDefault();
-                e.stopPropagation();
-                try {
-                    const ids = JSON.parse(e.dataTransfer.getData('application/json'));
-                    let moved = false;
-                    for (const id of ids) {
-                        if (id !== child.id && await moveNode(id, child.id, false)) moved = true;
-                    }
-                    if (moved) {
-                        selectedNodes.clear();
-                        saveVFSToDB();
-                        renderHostExplorer();
-                        broadcastTree();
-                    }
-                } catch(err) {
-                    // Fallback
-                    const draggedId = e.dataTransfer.getData('text/plain');
-                    if (draggedId && draggedId !== child.id) await moveNode(draggedId, child.id);
-                }
-            });
-            
-            item.addEventListener('dblclick', () => {
-                if (child.isNuclear && !unlockedVaults[child.id] && !nuclearUnlocked.has(child.id)) {
-                    openNuclearModal(child);
-                } else if ((child.isVault || child.isLocked) && child.password && !unlockedVaults[child.id]) {
-                    vaultPasswordModal.classList.remove('hidden');
-                    vaultPasswordInput.value = '';
-                    
-                    if (window._activeHostVaultUnlock) {
-                        btnConfirmVaultPassword.removeEventListener('click', window._activeHostVaultUnlock);
-                    }
-                    if (window._activeHostVaultUnlockClose) {
-                        btnCloseVaultModal.removeEventListener('click', window._activeHostVaultUnlockClose);
-                    }
-                    const handleCloseUnlock = () => {
-                        btnConfirmVaultPassword.removeEventListener('click', handleUnlock);
-                        btnCloseVaultModal.removeEventListener('click', handleCloseUnlock);
-                        window._activeHostVaultUnlock = null;
-                        window._activeHostVaultUnlockClose = null;
-                        vaultPasswordModal.classList.add('hidden');
-                    };
-                    const handleUnlock = async () => {
-                        const pass = vaultPasswordInput.value;
-                        if (!pass) return await cyberAlert("Password required to access this folder", "FOLDER LOCKED", true);
-                        if (child.password && pass !== child.password && pass.trim() !== child.password) {
-                            return await cyberAlert("Incorrect password. Access denied.", "ACCESS DENIED", true);
-                        }
-                        handleCloseUnlock();
-                        unlockedVaults[child.id] = (pass === child.password) ? pass : pass.trim();
-                        navigateHostExplorer(child);
-                        broadcastTree();
-                    };
-                    window._activeHostVaultUnlock = handleUnlock;
-                    window._activeHostVaultUnlockClose = handleCloseUnlock;
-                    btnConfirmVaultPassword.addEventListener('click', handleUnlock);
-                    btnCloseVaultModal.addEventListener('click', handleCloseUnlock);
-                } else {
-                    navigateHostExplorer(child);
-                }
-            });
-        } else {
-            item.addEventListener('dblclick', () => {
-                if (typeof openHostFilePreview === 'function') openHostFilePreview(child);
-            });
-        }
-        
-        item.addEventListener('contextmenu', (e) => {
-            e.preventDefault();
-            openItemMenu(child, true, { x: e.clientX, y: e.clientY, returnFocusEl: item });
-        });
-        
-        const wrap = document.createElement('div');
-        wrap.className = 'file-item-wrap';
-        wrap.appendChild(item);
-        enhanceExplorerItem(item, child, {
-            grid: hostExplorerGrid,
-            isHostSide: true,
-            wrap,
-            activate: () => item.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }))
-        });
-
-        hostExplorerGrid.appendChild(wrap);
-    });
-
-    restoreExplorerTabStop(hostExplorerGrid, shouldRestoreFocus, hostBreadcrumbs);
-}
-
-function renderBreadcrumbs(currentDir, container, onClick) {
-    container.innerHTML = '';
-    
-    // Add "UP" button if not in root folder
-    if (currentDir && currentDir.parent) {
-        const upBtn = document.createElement('button');
-        upBtn.className = 'crumb-up-btn';
-        upBtn.title = `Go up to ${currentDir.parent.name || 'Parent Folder'}`;
-        upBtn.innerHTML = `
-            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.5">
-                <polyline points="15 18 9 12 15 6"></polyline>
-            </svg>
-            <span>UP</span>
-        `;
-        upBtn.addEventListener('click', (e) => {
-            e.stopPropagation();
-            onClick(currentDir.parent, currentDir.id);
-        });
-        container.appendChild(upBtn);
-    }
-
-    const path = [];
-    let curr = currentDir;
-    while(curr) {
-        path.unshift(curr);
-        curr = curr.parent;
-    }
-    
-    path.forEach((node, idx) => {
-        const isCurrentCrumb = idx === path.length - 1;
-        const crumb = document.createElement(isCurrentCrumb ? 'span' : 'button');
-        crumb.className = 'crumb' + (isCurrentCrumb ? ' crumb-current' : '');
-        crumb.dataset.id = node.id;
-        crumb.textContent = (idx === 0 ? '/ ' : ' / ') + node.name;
-        if (isCurrentCrumb) {
-            crumb.tabIndex = -1;
-            crumb.setAttribute('aria-current', 'location');
-        } else {
-            crumb.type = 'button';
-            crumb.addEventListener('click', () => onClick(node));
-        }
-        
-        crumb.addEventListener('dragover', (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            if (e.dataTransfer) e.dataTransfer.dropEffect = hasFilesTransfer(e) ? 'copy' : 'move';
-            crumb.style.color = '#fff';
-            crumb.style.textShadow = '0 0 8px var(--neon-blue)';
-        });
-        crumb.addEventListener('dragleave', () => {
-            crumb.style.color = '';
-            crumb.style.textShadow = '';
-        });
-        crumb.addEventListener('drop', async (e) => {
-            crumb.style.color = '';
-            crumb.style.textShadow = '';
-            if (hasFilesTransfer(e)) {
-                dragCounter = 0;
-                if (dragOverlay) dragOverlay.classList.add('hidden');
-                return; // Bubble external file drops to global drop handler
-            }
-            e.preventDefault();
-            e.stopPropagation();
-            if (isHost) {
-                try {
-                    const ids = JSON.parse(e.dataTransfer.getData('application/json'));
-                    let moved = false;
-                    for (const id of ids) {
-                        if (id !== node.id && await moveNode(id, node.id, false)) moved = true;
-                    }
-                    if (moved) {
-                        selectedNodes.clear();
-                        saveVFSToDB();
-                        renderHostExplorer();
-                        broadcastTree();
-                    }
-                } catch(err) {
-                    const draggedId = e.dataTransfer.getData('text/plain');
-                    if (draggedId && draggedId !== node.id) await moveNode(draggedId, node.id);
-                }
-            } else if (hostConnection && hostConnection.open) {
-                if (!myPermissions || (!myPermissions.delete && !myPermissions.edit)) return;
-                try {
-                    const ids = JSON.parse(e.dataTransfer.getData('application/json'));
-                    if (Array.isArray(ids)) {
-                        ids.forEach(id => {
-                            if (id !== node.id) hostConnection.send({ type: 'CLIENT_MOVE_NODE', id, targetFolderId: node.id });
-                        });
-                        clientSelectedNodes.clear();
-                        updateBatchBar();
-                        return;
-                    }
-                } catch(err) {}
-                const draggedId = e.dataTransfer.getData('text/plain');
-                if (draggedId && draggedId !== node.id) {
-                    hostConnection.send({ type: 'CLIENT_MOVE_NODE', id: draggedId, targetFolderId: node.id });
-                }
-            }
-        });
-        
-        container.appendChild(crumb);
-    });
-}
 
 const pendingSwarmPeers = new Set();
 
@@ -6438,6 +5095,9 @@ function closeGuestSessionModalsForLock() {
 
 function revokeGuestSessionAccess() {
     isClientAuthenticated = false;
+    if (typeof myPermissions !== 'undefined' && myPermissions) {
+        myPermissions = { upload: false, chat: false, delete: false, edit: false, whiteboard: false, scratchpad: false, cyberboard: false, nativeVaultWrite: false };
+    }
     renderGuidedGuestFiles();
     scheduleGuidedTransferProgress();
     activePeers = {};
@@ -6668,7 +5328,7 @@ async function initClient() {
                 hostConnection.on('data', async (data) => {
             if (!data || typeof data !== 'object') return;
 
-            if (window.handlePluginMessage) window.handlePluginMessage(data);
+            if (window.handlePluginMessage && isClientAuthenticated) window.handlePluginMessage(data, hostConnection);
             if (data.type === 'ECDH_KEY_EXCHANGE') {
                 e2eeCapablePeers.add(hostConnection.peer || roomCode);
                 handlePeerEcdhKey(hostConnection.peer || roomCode, data.publicKey).then(key => {
@@ -6928,11 +5588,12 @@ async function initClient() {
                                     salt: transfer.salt,
                                     iv: transfer.iv,
                                     cachedPassword: pass,
+                                    verified: !!transfer.expectedSha256 && actualHash === transfer.expectedSha256,
                                     sha256: actualHash,
                                     totalChunks: transfer.total,
                                     onDecrypted: async (decryptedBlob) => {
                                         triggerDownload(decryptedBlob, transfer.name, transfer.mime, data.id);
-                                        finishTransfer(data.id, { verified: true, sha256: actualHash, encrypted: true, size: decryptedBlob.size });
+                                        finishTransfer(data.id, { verified: !!transfer.expectedSha256 && actualHash === transfer.expectedSha256, sha256: actualHash, encrypted: true, size: decryptedBlob.size });
                                         clearCachedTransfer(data.id, transfer.total);
                                     },
                                     onCancel: () => {
@@ -6942,7 +5603,7 @@ async function initClient() {
                                 delete incomingTransfers[data.id];
                             } else {
                                 triggerDownload(blob, transfer.name, transfer.mime, data.id);
-                                finishTransfer(data.id, { verified: true, sha256: actualHash, size: blob.size });
+                                finishTransfer(data.id, { verified: !!transfer.expectedSha256 && actualHash === transfer.expectedSha256, sha256: actualHash, size: blob.size });
                                 clearCachedTransfer(data.id, transfer.total);
                                 delete incomingTransfers[data.id];
                             }
@@ -6955,9 +5616,8 @@ async function initClient() {
                 const prevWb = (typeof myPermissions !== 'undefined' && myPermissions) ? !!myPermissions.whiteboard : false;
                 const prevSp = (typeof myPermissions !== 'undefined' && myPermissions) ? !!myPermissions.scratchpad : false;
                 const prevCb = (typeof myPermissions !== 'undefined' && myPermissions) ? !!myPermissions.cyberboard : false;
-                const prevNativeWrite = (typeof myPermissions !== 'undefined' && myPermissions) ? !!myPermissions.nativeVaultWrite : false;
                 myPermissions = Object.assign({}, data.permissions || {});
-                if (prevNativeWrite) myPermissions.nativeVaultWrite = true;
+                myPermissions.nativeVaultWrite = !!(data.permissions && data.permissions.nativeVaultWrite);
                 if (btnUploadFilesClient) btnUploadFilesClient.classList.toggle('hidden', !(myPermissions.upload || myPermissions.nativeVaultWrite));
                 if (btnUploadFolderClient) btnUploadFolderClient.classList.toggle('hidden', !myPermissions.upload);
                 if (btnChatToggle) btnChatToggle.classList.toggle('hidden', myPermissions.chat === false);
@@ -7414,10 +6074,8 @@ async function initClient() {
                         enteredNativeVault = true;
                     }
                 }
-                if (data.permission === 'write') {
-                    myPermissions.nativeVaultWrite = true;
-                    if (btnUploadFilesClient) btnUploadFilesClient.classList.remove('hidden');
-                }
+                myPermissions.nativeVaultWrite = data.permission === 'write';
+                if (btnUploadFilesClient) btnUploadFilesClient.classList.toggle('hidden', !(myPermissions.upload || myPermissions.nativeVaultWrite));
                 if (!enteredNativeVault) renderClientExplorer();
             } else if (data.type === 'NATIVE_VAULT_AUTH_FAIL') {
                 cyberAlert("Incorrect Native Vault PIN.", "AUTH ERROR", true);
@@ -7628,7 +6286,10 @@ async function initClient() {
 async function processClientFiles(files) {
     if (!files.length || !hostConnection || !hostConnection.open) return;
     const btnUploadFilesClient = document.getElementById('btn-upload-files-client');
-    if (btnUploadFilesClient && btnUploadFilesClient.classList.contains('hidden')) {
+    const canUpload = (typeof myPermissions === 'undefined' || !myPermissions)
+        ? true
+        : !!(myPermissions.upload || myPermissions.nativeVaultWrite);
+    if (!canUpload || (btnUploadFilesClient && btnUploadFilesClient.classList.contains('hidden'))) {
         await cyberAlert("The host has disabled guest uploads.", "PERMISSION RESTRICTED", true);
         return;
     }
@@ -7638,7 +6299,7 @@ async function processClientFiles(files) {
         downloadFilename.textContent = `Uploading ${file.name} (${i + 1}/${files.length})`;
         document.getElementById("client-progress-text").textContent = "Starting...";
         const thumbnailData = await generateThumbnail(file);
-        const extraData = { targetFolderId: clientCurrentDir.id, path: file.webkitRelativePath || '', thumbnail: thumbnailData };
+        const extraData = { targetFolderId: clientCurrentDir ? clientCurrentDir.id : 'root', path: file.webkitRelativePath || '', thumbnail: thumbnailData };
         await sendFileInChunks(hostConnection, "upload_" + Date.now() + "_" + i, file, file.name, file.type, "CLIENT_UPLOAD_CHUNK", extraData);
     }
     if (clientFileInput) clientFileInput.value = '';
@@ -7719,300 +6380,6 @@ btnRequestFile.addEventListener('click', async () => {
         startSwarmDownload(activePreviewFileId);
     }
 });
-
-function navigateClientExplorer(node, { returnFocusId = null } = {}) {
-    if (!node) return;
-    clientCurrentDir = node;
-    lastSelectedClientIndex = -1;
-    if (clientExplorerGrid) {
-        if (returnFocusId) clientExplorerGrid.dataset.focusId = returnFocusId;
-        clientExplorerGrid.dataset.focusPending = '1';
-    }
-    renderClientExplorer();
-}
-
-function renderClientExplorer() {
-    renderGuidedGuestFiles();
-    if (!clientCurrentDir) return;
-    const hadGridFocus = !!clientExplorerGrid && clientExplorerGrid.contains(document.activeElement);
-    const shouldRestoreFocus = hadGridFocus || (!!clientExplorerGrid && clientExplorerGrid.dataset.focusPending === '1');
-    if (clientExplorerGrid) delete clientExplorerGrid.dataset.focusPending;
-    if (clientExplorerGrid) clientExplorerGrid.classList.toggle('list-view', isListView);
-    
-    renderBreadcrumbs(clientCurrentDir, clientBreadcrumbs, (node, focusId) => {
-        navigateClientExplorer(node, { returnFocusId: focusId });
-    });
-    
-    clientExplorerGrid.innerHTML = '';
-    let itemsToRender = clientCurrentDir.children || [];
-    if (clientSearchQuery) {
-        itemsToRender = [];
-        searchVFS(clientVFS, clientSearchQuery, itemsToRender);
-    }
-    
-    if (itemsToRender.length === 0) {
-        clientExplorerGrid.innerHTML = `<p style="color: var(--text-muted); padding: 1rem;">${clientSearchQuery ? 'No matching files found' : 'Folder is empty'}</p>`;
-        if (shouldRestoreFocus) {
-            if (clientSearchQuery) {
-                const search = document.getElementById('client-search');
-                if (search) search.focus();
-            } else {
-                focusExplorerFallback(clientExplorerGrid, clientBreadcrumbs);
-            }
-        }
-        return;
-    }
-    
-    if (sortSelectClient) {
-        itemsToRender = sortNodes(itemsToRender, sortSelectClient.value);
-    }
-    
-    itemsToRender.forEach(child => {
-        const item = document.createElement('div');
-        item.className = `file-item ${child.type}`;
-        item.setAttribute('data-id', child.id);
-        
-        const safeId = escapeHtml(child.id);
-        const safeName = escapeHtml(child.name);
-        const safeThumb = sanitizeThumbnailUrl(child.thumbnail);
-        const isFolderSecured = child.type === 'folder' && (child.isLocked || child.isVault || child.isNuclear || child.password || child.isSecured);
-        const isFolderUnlocked = isFolderSecured && !!child.isUnlocked;
-        const isFolderLocked = isFolderSecured && !isFolderUnlocked;
-
-        let folderLockBadge = '';
-        if (isFolderLocked) {
-            folderLockBadge = '<rect x="15" y="15" width="8" height="8" fill="var(--bg-card)" stroke="none"></rect><rect x="16" y="18" width="6" height="4" rx="1" fill="var(--neon-red)" stroke="var(--neon-red)"></rect><path d="M17 18V16a2 2 0 0 1 4 0v2" stroke="var(--neon-red)"></path>';
-        } else if (isFolderUnlocked) {
-            folderLockBadge = '<rect x="15" y="15" width="8" height="8" fill="var(--bg-card)" stroke="none"></rect><rect x="16" y="18" width="6" height="4" rx="1" fill="var(--neon-green)" stroke="var(--neon-green)"></rect><path d="M17 16a2 2 0 0 1 4 0v0" stroke="var(--neon-green)"></path>';
-        }
-
-        const icon = safeThumb ? `<div class="item-thumbnail" style="background-image: url('${safeThumb}');"></div>` : (child.type === 'folder' ? 
-            `<svg class="item-icon folder-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>${folderLockBadge}</svg>` : 
-            `<svg class="item-icon file-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><polyline points="13 2 13 9 20 9"></polyline></svg>`);
-            
-        const sizeText = (typeof child.size === 'number' && child.size > 0) ? `<div class="item-meta">${(child.size / 1024 / 1024).toFixed(2)} MB</div>` : '';
-        const isBurnArmed = !!(child.isBurn || child.burnMaxDownloads || child.burnExpiresAt);
-        if (isBurnArmed) item.classList.add('burn-armed');
-        const burnIcon = isBurnArmed ? '🔥 ' : '';
-        const nuclearIcon = child.isNuclear ? '☢️ ' : '';
-        const burnBadgeHtml = renderBurnBadgeHtml(child);
-        const checkboxHtml = `<div class="item-select-checkbox" data-id="${safeId}" title="Select"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><polyline points="20 6 9 17 4 12"></polyline></svg></div>`;
-        const progressHtml = `<div class="item-progress-track hidden" id="item-prog-track-${safeId}"><div class="item-progress-fill" id="item-prog-fill-${safeId}"></div></div><span class="item-progress-text hidden" id="item-prog-text-${safeId}">0%</span>`;
-        item.innerHTML = `${checkboxHtml}${icon}<div class="item-name" title="${safeName}">${burnIcon}${nuclearIcon}${safeName}</div>${sizeText}${burnBadgeHtml}${progressHtml}`;
-        item.draggable = true;
-
-        if (clientSelectedNodes.has(child.id)) item.classList.add('selected');
-
-        const chk = item.querySelector('.item-select-checkbox');
-        if (chk) {
-            chk.addEventListener('click', (e) => {
-                e.stopPropagation();
-                if (clientSelectedNodes.has(child.id)) {
-                    clientSelectedNodes.delete(child.id);
-                    item.classList.remove('selected');
-                } else {
-                    clientSelectedNodes.add(child.id);
-                    item.classList.add('selected');
-                }
-                lastSelectedClientIndex = itemsToRender.indexOf(child);
-                updateBatchBar();
-            });
-        }
-        
-        item.addEventListener('dragstart', (e) => {
-            if (!myPermissions || (!myPermissions.delete && !myPermissions.edit)) { e.preventDefault(); return; }
-            if (!clientSelectedNodes.has(child.id)) {
-                clientSelectedNodes.clear();
-                document.querySelectorAll('#client-file-grid .file-item.selected').forEach(el => el.classList.remove('selected'));
-                clientSelectedNodes.add(child.id);
-                item.classList.add('selected');
-                updateBatchBar();
-            }
-            e.dataTransfer.setData('application/json', JSON.stringify(Array.from(clientSelectedNodes)));
-            e.dataTransfer.setData('text/plain', child.id);
-            e.dataTransfer.effectAllowed = 'move';
-        });
-
-        if (child.type === 'folder') {
-            item.addEventListener('dragover', (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; item.style.background = 'rgba(255,255,255,0.1)'; });
-            item.addEventListener('dragleave', () => item.style.background = 'transparent');
-            item.addEventListener('drop', (e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                item.style.background = 'transparent';
-                if (!myPermissions || (!myPermissions.delete && !myPermissions.edit)) return;
-                try {
-                    const ids = JSON.parse(e.dataTransfer.getData('application/json'));
-                    if (Array.isArray(ids) && hostConnection && hostConnection.open) {
-                        ids.forEach(id => {
-                            if (id !== child.id) {
-                                hostConnection.send({ type: 'CLIENT_MOVE_NODE', id, targetFolderId: child.id });
-                            }
-                        });
-                        clientSelectedNodes.clear();
-                        updateBatchBar();
-                        return;
-                    }
-                } catch(err) {}
-                const nodeId = e.dataTransfer.getData('text/plain');
-                if (nodeId && nodeId !== child.id && hostConnection && hostConnection.open) {
-                    hostConnection.send({ type: 'CLIENT_MOVE_NODE', id: nodeId, targetFolderId: child.id });
-                }
-            });
-        }
-        
-        item.addEventListener('click', (e) => {
-            const curIdx = itemsToRender.indexOf(child);
-            if (isSelectModeClient) {
-                if (clientSelectedNodes.has(child.id)) {
-                    clientSelectedNodes.delete(child.id);
-                    item.classList.remove('selected');
-                } else {
-                    clientSelectedNodes.add(child.id);
-                    item.classList.add('selected');
-                }
-                lastSelectedClientIndex = curIdx;
-                updateBatchBar();
-                return;
-            }
-
-            if (e.shiftKey && lastSelectedClientIndex !== -1 && itemsToRender.length > 0) {
-                const start = Math.max(0, Math.min(lastSelectedClientIndex, curIdx));
-                const end = Math.min(itemsToRender.length - 1, Math.max(lastSelectedClientIndex, curIdx));
-                for (let i = start; i <= end; i++) {
-                    if (itemsToRender[i]) clientSelectedNodes.add(itemsToRender[i].id);
-                }
-                const domItems = clientExplorerGrid.querySelectorAll('.file-item');
-                domItems.forEach((el, idx) => {
-                    if (idx >= start && idx <= end) el.classList.add('selected');
-                });
-                updateBatchBar();
-                return;
-            }
-
-            if (e.metaKey || e.ctrlKey) {
-                if (clientSelectedNodes.has(child.id)) {
-                    clientSelectedNodes.delete(child.id);
-                    item.classList.remove('selected');
-                } else {
-                    clientSelectedNodes.add(child.id);
-                    item.classList.add('selected');
-                }
-                lastSelectedClientIndex = curIdx;
-                updateBatchBar();
-                return;
-            }
-
-            if (clientSelectedNodes.size > 0) {
-                clientSelectedNodes.clear();
-                document.querySelectorAll('#client-file-grid .file-item.selected').forEach(el => el.classList.remove('selected'));
-                updateBatchBar();
-            }
-            if (child.type === 'folder') {
-                if (child.isNuclear && !child.isUnlocked) {
-                    openNuclearModal(child);
-                } else if (child.isNativeRoot && !child.isUnlocked) {
-                    openGuestNativeVaultOtpModal(child.id);
-                } else if ((child.isVault || child.isLocked || child.hasPassword || child.password || child.isSecured) && !child.isUnlocked) {
-                    activeAuthFolderId = child.id;
-                    if (folderPasswordInput) folderPasswordInput.value = '';
-                    if (folderPasswordError) folderPasswordError.classList.add('hidden');
-                    if (folderPasswordModal) folderPasswordModal.classList.remove('hidden');
-                    setTimeout(() => { if (folderPasswordInput) folderPasswordInput.focus(); }, 100);
-                } else {
-                    navigateClientExplorer(child);
-                }
-            } else {
-                // Open Preview Modal
-                activePreviewFileId = child.id;
-                previewFilename.textContent = child.name;
-                previewMeta.textContent = `${(child.size / 1024 / 1024).toFixed(2)} MB  •  ${child.mime || 'Unknown Type'}`;
-                
-                btnDownloadDirect.classList.add('hidden');
-                btnDownloadDirect.style.display = "none";
-                btnRequestFile.classList.remove("hidden");
-                btnRequestFile.textContent = "DOWNLOAD FILE";
-
-                const lowerName = child.name.toLowerCase();
-                const isMedia = (child.mime && (child.mime.startsWith('video/') || child.mime.startsWith('audio/'))) || 
-                                lowerName.endsWith('.mp4') || lowerName.endsWith('.webm') || lowerName.endsWith('.ogg') ||
-                                lowerName.endsWith('.mp3') || lowerName.endsWith('.wav') || lowerName.endsWith('.m4a');
-
-                if (btnStreamDirect) {
-                    if (isMedia) {
-                        btnStreamDirect.classList.remove('hidden');
-                        btnStreamDirect.style.display = 'block';
-                        btnStreamDirect.textContent = "⚡ STREAM MEDIA (TORRENT PLAYER)";
-                        btnStreamDirect.onclick = () => {
-                            startMediaStream(child.id, child.name, child.mime, child.size);
-                        };
-                    } else {
-                        btnStreamDirect.classList.add('hidden');
-                        btnStreamDirect.style.display = 'none';
-                    }
-                }
-
-                const previewIconEl = document.getElementById("preview-icon");
-                const safeThumb = sanitizeThumbnailUrl(child.thumbnail);
-                if (safeThumb) {
-                    previewIconEl.innerHTML = `<div style="width: 100px; height: 100px; margin: 0 auto; background-image: url('${safeThumb}'); background-size: cover; background-position: center; border-radius: 8px; border: 1px solid var(--border-color); box-shadow: 0 4px 16px rgba(0,0,0,0.5);"></div>`;
-                } else {
-                    previewIconEl.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width: 80px; height: 80px; color: var(--neon-blue);"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><polyline points="13 2 13 9 20 9"></polyline></svg>`;
-                }
-                
-                previewModal.classList.remove('hidden');
-            }
-        });
-
-        item.addEventListener('dblclick', () => {
-            if (child.type === 'file') {
-                const lowerName = child.name.toLowerCase();
-                const isMedia = (child.mime && (child.mime.startsWith('video/') || child.mime.startsWith('audio/'))) || 
-                                lowerName.endsWith('.mp4') || lowerName.endsWith('.webm') || lowerName.endsWith('.ogg') ||
-                                lowerName.endsWith('.mp3') || lowerName.endsWith('.wav') || lowerName.endsWith('.m4a');
-                if (isMedia) {
-                    activePreviewFileId = null;
-                    startMediaStream(child.id, child.name, child.mime, child.size);
-                }
-            }
-        });
-        item.addEventListener('contextmenu', (e) => {
-            e.preventDefault();
-            openItemMenu(child, false, { x: e.clientX, y: e.clientY, returnFocusEl: item });
-        });
-        
-        if (child.type === 'file' && typeof getCachedTransferMeta === 'function') {
-            getCachedTransferMeta(child.id).then(meta => {
-                if (meta && meta.receivedIndices && meta.receivedIndices.length > 0 && meta.receivedIndices.length < meta.totalChunks) {
-                    const pct = Math.floor((meta.receivedIndices.length / meta.totalChunks) * 100);
-                    const badge = document.createElement('div');
-                    badge.className = 'badge-resumable';
-                    badge.innerHTML = `⚡ RESUME (${pct}%)`;
-                    badge.title = `Transfer paused at ${pct}%. Click to resume download.`;
-                    badge.addEventListener('click', (e) => {
-                        e.stopPropagation();
-                        startSwarmDownload(child.id);
-                    });
-                    item.appendChild(badge);
-                }
-            }).catch(() => {});
-        }
-
-        const wrap = document.createElement('div');
-        wrap.className = 'file-item-wrap';
-        wrap.appendChild(item);
-        enhanceExplorerItem(item, child, {
-            grid: clientExplorerGrid,
-            isHostSide: false,
-            wrap,
-            activate: () => item.click()
-        });
-
-        clientExplorerGrid.appendChild(wrap);
-    });
-
-    restoreExplorerTabStop(clientExplorerGrid, shouldRestoreFocus, clientBreadcrumbs);
-}
 
 
 function openGuestNativeVaultOtpModal(folderId) {
@@ -8415,8 +6782,6 @@ btnSendChat.addEventListener('click', () => {
 });
 chatInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') btnSendChat.click(); });
 
-hostSearch.addEventListener('input', (e) => { hostSearchQuery = e.target.value.toLowerCase(); lastSelectedHostIndex = -1; renderHostExplorer(); });
-clientSearch.addEventListener('input', (e) => { clientSearchQuery = e.target.value.toLowerCase(); lastSelectedClientIndex = -1; renderClientExplorer(); });
 
 btnCloseEditor.addEventListener('click', () => {
     currentEditorFileId = null;
@@ -8491,7 +6856,7 @@ btnSaveNote.addEventListener('click', async () => {
     
     if (isHost) {
         const id = "file_" + Date.now();
-        const node = { id, type: 'file', name, size: file.size, mime: file.type, parent: vfs.currentDir, fileObj: file };
+        const node = { id, type: 'file', name, size: file.size, mime: file.type, parent: vfs.currentDir, fileObj: file, createdAt: Date.now() };
         
         // if editing existing, overwrite
         const existing = (currentEditorFileId ? vfs.findNode(currentEditorFileId) : null) || vfs.currentDir.children.find(c => c.name === name && c.type === 'file');
@@ -8792,16 +7157,13 @@ if (ctxDownload) {
             } else if (node && node.type === 'folder') {
                 try {
                     showToast("Zipping folder: " + node.name + "...");
-                    if (typeof JSZip === 'undefined' && window.LocalCastLazyLoader) {
-                        await window.LocalCastLazyLoader.load('jszip');
-                    }
-                    const zip = new JSZip();
+                    const zip = await createLocalCastArchive();
                     const isBurnNode = (n) => (window.LocalCastVault && typeof window.LocalCastVault.isNodeBurnProtected === 'function')
                         ? window.LocalCastVault.isNodeBurnProtected(n)
                         : !!(n && (n.isBurn || n.burnMaxDownloads || n.burnExpiresAt));
                     async function addNodeToZip(curNode, curZip) {
                         for (const child of (curNode.children || [])) {
-                            if (isBurnNode(child)) continue; // Exclude burn-protected files from bulk ZIP
+                            if (isBurnNode(child) || (child.isHidden && !hostRevealDeadDrops)) continue;
                             if (child.type === 'folder') {
                                 const subZip = curZip.folder(child.name);
                                 await addNodeToZip(child, subZip);
@@ -9066,6 +7428,98 @@ function purgeSwarmCacheForFileIds(fileItems) {
             }
         } catch (e) {}
     }
+}
+
+function deleteHostNodesByIds(ids) {
+    if (!isHost || !Array.isArray(ids) || ids.length === 0) return 0;
+    const nodes = [];
+    const seen = new Set();
+    ids.forEach(id => {
+        if (!id || seen.has(id)) return;
+        seen.add(id);
+        const node = vfs.findNode(id);
+        if (node && node.parent && node.id !== 'root') nodes.push(node);
+    });
+    const nodeSet = new Set(nodes);
+    // Remove nodes whose ancestor is also being deleted.
+    const topNodes = nodes.filter(node => {
+        let cur = node.parent;
+        while (cur) {
+            if (nodeSet.has(cur)) return false;
+            cur = cur.parent;
+        }
+        return true;
+    });
+    if (topNodes.length === 0) return 0;
+
+    const fileItems = [];
+    topNodes.forEach(node => collectSubtreeFileIds(node, fileItems));
+    const fileIds = fileItems.map(f => f.id);
+    if (fileItems.length) purgeSwarmCacheForFileIds(fileItems);
+
+    if (fileIds.includes(currentEditorFileId)) {
+        currentEditorFileId = null;
+        if (editorModal) editorModal.classList.add('hidden');
+    }
+    if (typeof activeBurnModalTargetId !== 'undefined' && activeBurnModalTargetId && fileIds.includes(activeBurnModalTargetId)) {
+        if (typeof closeBurnProtocolModal === 'function') closeBurnProtocolModal();
+    }
+    if (typeof currentMediaNodeMeta !== 'undefined' && currentMediaNodeMeta && fileIds.includes(currentMediaNodeMeta.id)) {
+        if (typeof activeMediaStreamDownloader !== 'undefined' && activeMediaStreamDownloader) {
+            try { activeMediaStreamDownloader.abort(); } catch (e) {}
+            activeMediaStreamDownloader = null;
+        }
+        if (typeof mediaModal !== 'undefined' && mediaModal) mediaModal.classList.add('hidden');
+        currentMediaNodeMeta = null;
+    }
+    if (typeof activePreviewFileId !== 'undefined' && activePreviewFileId && fileIds.includes(activePreviewFileId) && previewModal) {
+        if (typeof btnDownloadDirect !== 'undefined' && btnDownloadDirect && btnDownloadDirect.href && btnDownloadDirect.href.startsWith('blob:')) {
+            try { URL.revokeObjectURL(btnDownloadDirect.href); } catch (e) {}
+            btnDownloadDirect.removeAttribute('href');
+        }
+        activePreviewFileId = null;
+        previewModal.classList.add('hidden');
+    }
+    if (typeof currentJukeboxFileId !== 'undefined' && currentJukeboxFileId && fileIds.includes(currentJukeboxFileId) && typeof jukeboxPlayer !== 'undefined' && jukeboxPlayer) {
+        try { jukeboxPlayer.pause(); jukeboxPlayer.removeAttribute('src'); } catch (e) {}
+    }
+
+    topNodes.forEach(node => {
+        node.parent.children = (node.parent.children || []).filter(c => c.id !== node.id);
+        selectedNodes.delete(node.id);
+    });
+    fileIds.forEach(fid => selectedNodes.delete(fid));
+
+    // If the Host is viewing inside a deleted folder, return to root.
+    const deletedSet = new Set(topNodes.map(n => n.id));
+    let curDir = vfs.currentDir;
+    while (curDir) {
+        if (deletedSet.has(curDir.id)) {
+            vfs.currentDir = vfs.root;
+            break;
+        }
+        curDir = curDir.parent;
+    }
+
+    if (fileIds.length && Array.isArray(connections)) {
+        const nodeFileEntries = topNodes.map(node => ({
+            node,
+            fileIds: collectSubtreeFileIds(node).map(f => f.id)
+        }));
+        connections.forEach(c => {
+            if (!c || !c.open || !c.isAuthenticated) return;
+            const allowedIds = [];
+            nodeFileEntries.forEach(entry => {
+                if (isNodeAuthorizedForConnection(entry.node, c)) {
+                    entry.fileIds.forEach(fid => allowedIds.push(fid));
+                }
+            });
+            if (allowedIds.length) {
+                safeSend(c, { type: 'SWARM_PURGE_FILE', fileIds: allowedIds, reason: 'Deleted by host' });
+            }
+        });
+    }
+    return topNodes.length;
 }
 
 function executeNodeSelfDestruct(node, reason = 'Burn policy triggered', opts = {}) {
@@ -9413,12 +7867,7 @@ ctxDelete.addEventListener('click', async () => {
     const node = vfs.findNode(contextTargetId);
     const promptMsg = count > 1 ? `Permanently delete ${count} selected items?` : `Delete "${node ? node.name : 'item'}" permanently?`;
     if (await cyberConfirm(promptMsg, "CONFIRM DELETION", true)) {
-        targetIds.forEach(id => {
-            const n = vfs.findNode(id);
-            if (n && n.parent) {
-                n.parent.children = n.parent.children.filter(c => c.id !== id);
-            }
-        });
+        deleteHostNodesByIds(targetIds);
         selectedNodes.clear();
         contextTargetId = null;
         closeContextMenu();
@@ -9565,16 +8014,6 @@ const btnBatchDownload = document.getElementById('btn-batch-download');
 const btnCloseBatchMove = document.getElementById('btn-close-batch-move');
 const btnCancelBatchMove = document.getElementById('btn-cancel-batch-move');
 const batchMoveModal = document.getElementById('batch-move-modal');
-const btnSelectModeHost = document.getElementById('btn-select-mode-host');
-const btnSelectModeClient = document.getElementById('btn-select-mode-client');
-
-function syncExplorerChromeA11y() {
-    if (btnSelectModeHost) btnSelectModeHost.setAttribute('aria-pressed', String(isSelectModeHost));
-    if (btnSelectModeClient) btnSelectModeClient.setAttribute('aria-pressed', String(isSelectModeClient));
-    if (btnViewToggleHost) btnViewToggleHost.setAttribute('aria-pressed', String(isListView));
-    if (btnViewToggleClient) btnViewToggleClient.setAttribute('aria-pressed', String(isListView));
-}
-syncExplorerChromeA11y();
 
 if (btnBatchClear) btnBatchClear.addEventListener('click', clearAllSelection);
 if (btnBatchMove) btnBatchMove.addEventListener('click', openBatchMoveModal);
@@ -9610,12 +8049,7 @@ if (btnBatchDelete) {
         
         if (isHost) {
             if (await cyberConfirm(`Permanently delete ${count} selected item${count > 1 ? 's' : ''}?`, "CONFIRM BATCH DELETE", true)) {
-                selectedNodes.forEach(id => {
-                    const node = vfs.findNode(id);
-                    if (node && node.parent) {
-                        node.parent.children = node.parent.children.filter(c => c.id !== id);
-                    }
-                });
+                deleteHostNodesByIds(Array.from(selectedNodes));
                 selectedNodes.clear();
                 saveVFSToDB();
                 renderHostExplorer();
@@ -9666,10 +8100,7 @@ if (btnBatchDownload) {
             
             showToast(`Preparing download for ${filesToZip.length} file${filesToZip.length === 1 ? '' : 's'}...`, "info");
             try {
-                if (typeof JSZip === 'undefined' && window.LocalCastLazyLoader) {
-                    await window.LocalCastLazyLoader.load('jszip');
-                }
-                const zip = new JSZip();
+                const zip = await createLocalCastArchive();
                 for (const f of filesToZip) {
                     const decryptedObj = await getDecryptedFileObj(f);
                     if (decryptedObj) zip.file(f.name, decryptedObj);
@@ -9845,7 +8276,7 @@ document.addEventListener('drop', async (e) => {
                 for (const part of parts) {
                     let existing = current.children.find(c => c.type === 'folder' && c.name === part);
                     if (!existing) {
-                        existing = { id: 'folder_' + Math.random().toString(36).substr(2, 9), name: part, type: 'folder', children: [], parent: current };
+                        existing = { id: 'folder_' + Math.random().toString(36).substr(2, 9), name: part, type: 'folder', children: [], parent: current, createdAt: Date.now() };
                         vfs.addNode(current, existing);
                     }
                     current = existing;
@@ -9908,25 +8339,7 @@ ctxRename.addEventListener('click', async () => {
     }
 });
 
-function searchVFS(dir, query, results) {
-    if (!dir || !Array.isArray(dir.children)) return;
-    dir.children.forEach(c => {
-        if (!c) return;
-        if (isNodeConcealed(c) && !(isHost && hostRevealDeadDrops)) return;
-        if (c.name && c.name.toLowerCase().includes(query)) results.push(c);
-        if (c.type === 'folder') {
-            const isFolderSecured = !!(c.isLocked || c.isVault || c.isNuclear || c.password || c.hasPassword || c.isSecured || c.isNativeRoot);
-            const isFolderUnlocked = isHost
-                ? (!!unlockedVaults[c.id] || nuclearUnlocked.has(c.id) || !!c.isNativeRoot)
-                : !!(c.isUnlocked || (typeof clientUnlockedVaults !== 'undefined' && clientUnlockedVaults[c.id]) || clientNuclearUnlocked.has(c.id));
-            if (!isFolderSecured || isFolderUnlocked) {
-                searchVFS(c, query, results);
-            }
-        }
-    });
-}
 // --- END V14 LOGIC ---
-
 
 
 async function initDB() {
@@ -9951,17 +8364,23 @@ async function initDB() {
                         if (!dir || !Array.isArray(dir.children)) return false;
                         let modified = false;
                         dir.children = dir.children.filter(ch => {
-                            if (ch && ((ch.burnExpiresAt && nowBoot >= ch.burnExpiresAt) || (ch.burnMaxDownloads && (ch.burnDownloadsCount || 0) >= ch.burnMaxDownloads))) {
-                                modified = true;
-                                return false;
+                            if (ch) {
+                                const hasDlLimit = (Number(ch.burnMaxDownloads) || 0) > 0 || (ch.isBurn && !ch.burnExpiresAt);
+                                const maxDl = (Number(ch.burnMaxDownloads) || 0) > 0 ? Number(ch.burnMaxDownloads) : (hasDlLimit ? 1 : 0);
+                                const expiredByDl = hasDlLimit && (Number(ch.burnDownloadsCount) || 0) >= maxDl;
+                                if ((ch.burnExpiresAt && nowBoot >= ch.burnExpiresAt) || expiredByDl) {
+                                    modified = true;
+                                    return false;
+                                }
                             }
                             if (ch && ch.type === 'folder' && pruneExpiredOnBoot(ch)) modified = true;
                             return true;
                         });
                         return modified;
                     }
-                    if (pruneExpiredOnBoot(vfs.root)) {
-                        saveVFSToDB(true);
+                    const timestampsBackfilled = ensureMissingNodeTimestamps(vfs.root);
+                    if (pruneExpiredOnBoot(vfs.root) || timestampsBackfilled) {
+                        await saveVFSToDB(true);
                     }
                 }
             }
@@ -10048,7 +8467,7 @@ async function initLogic() {
                 const shortSteps = [
                     { text: '> [LOCAL-CAST] Initializing encrypted P2P WebRTC engine...', class: 'boot-line' },
                     { text: '> [CRYPTO] ECDH P-256 + AES-GCM-256 + SHA-256 integrity active.', class: 'boot-line accent' },
-                    { text: '> [READY] Direct peer-to-peer workspace online.', class: 'boot-line success' }
+                    { text: '> [READY] Workspace ready. Checking room connection…', class: 'boot-line success' }
                 ];
                 for (let i = 0; i < shortSteps.length; i++) {
                     if (bootCompleted) break;
@@ -10232,6 +8651,7 @@ if (profileModal) {
                 guestAvatar = createEmojiAvatarDataUrl(currentSuggestedIdentity.emoji, '#0b0f19', guestColor);
             }
             localStorage.setItem('localcast_alias', guestAlias);
+            window.LocalCastSettings?.set({ deviceName: guestAlias });
             localStorage.setItem('localcast_color', guestColor);
             localStorage.setItem('localcast_avatar', guestAvatar);
             profileModal.classList.add('hidden');
@@ -10290,6 +8710,7 @@ if (profileModal) {
             guestAvatar = createEmojiAvatarDataUrl(currentSuggestedIdentity.emoji, '#0b0f19', guestColor);
         }
         localStorage.setItem('localcast_alias', guestAlias);
+        window.LocalCastSettings?.set({ deviceName: guestAlias });
         localStorage.setItem('localcast_color', guestColor);
         localStorage.setItem('localcast_avatar', guestAvatar);
         profileModal.classList.add('hidden');
@@ -11137,84 +9558,6 @@ function updatePadPresenceUI() {
     renderPadTabs();
 }
 
-// --- Markdown Preview Parser ---
-function renderMarkdownToHtml(md) {
-    if (!md) return '<div style="color: var(--text-muted); font-style: italic; padding: 12px 0;">(Empty file)</div>';
-    let html = md
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;');
-
-    const placeholders = [];
-    // Extract fenced code blocks
-    html = html.replace(/```([a-zA-Z0-9_-]*)\n?([\s\S]*?)```/g, (match, lang, code) => {
-        const idx = placeholders.length;
-        placeholders.push(`<pre class="pad-code-block"><code>${code.trim()}</code></pre>`);
-        return `@@PAD_BLOCK_${idx}@@`;
-    });
-
-    // Extract inline code
-    html = html.replace(/`([^`\n]+)`/g, (match, code) => {
-        const idx = placeholders.length;
-        placeholders.push(`<code class="pad-inline-code">${code}</code>`);
-        return `@@PAD_BLOCK_${idx}@@`;
-    });
-
-    // Headings
-    html = html.replace(/^###### (.*$)/gim, '<h6 class="pad-md-h6">$1</h6>');
-    html = html.replace(/^##### (.*$)/gim, '<h5 class="pad-md-h5">$1</h5>');
-    html = html.replace(/^#### (.*$)/gim, '<h4 class="pad-md-h4">$1</h4>');
-    html = html.replace(/^### (.*$)/gim, '<h3 class="pad-md-h3">$1</h3>');
-    html = html.replace(/^## (.*$)/gim, '<h2 class="pad-md-h2">$1</h2>');
-    html = html.replace(/^# (.*$)/gim, '<h1 class="pad-md-h1">$1</h1>');
-
-    // Blockquote (match HTML-escaped &gt;)
-    html = html.replace(/^&gt; (.*$)/gim, '<blockquote class="pad-md-quote">$1</blockquote>');
-
-    // Horizontal rules
-    html = html.replace(/^(?:---|\*\*\*|___)\s*$/gim, '<hr class="pad-md-hr">');
-
-    // Checklists
-    html = html.replace(/^\s*-\s*\[x\]\s*(.*$)/gim, '<div class="pad-checklist-item"><input type="checkbox" checked disabled> <span>$1</span></div>');
-    html = html.replace(/^\s*-\s*\[ \]\s*(.*$)/gim, '<div class="pad-checklist-item"><input type="checkbox" disabled> <span>$1</span></div>');
-
-    // Unordered lists
-    html = html.replace(/^\s*[-*]\s+(.*$)/gim, '<li class="pad-md-li">$1</li>');
-    html = html.replace(/(?:<li class="pad-md-li">.*?<\/li>\n?)+/g, (m) => `<ul class="pad-md-ul">${m.replace(/\n/g, '')}</ul>`);
-
-    // Extract links into placeholders BEFORE bold/italic/strikethrough so URLs
-    // containing *, ~, or code placeholder tokens can never corrupt href attributes.
-    html = html.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (m, label, url) => {
-        if (url.includes('@@PAD_BLOCK_')) return m;
-        const idx = placeholders.length;
-        placeholders.push(`<a href="${url}" target="_blank" rel="noopener noreferrer" class="pad-md-link">${label}</a>`);
-        return `@@PAD_BLOCK_${idx}@@`;
-    });
-
-    // Bold / italic
-    html = html.replace(/\*\*\*([^*]+)\*\*\*/g, '<strong><em>$1</em></strong>');
-    html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-    html = html.replace(/\*([^*]+)\*/g, '<em>$1</em>');
-    html = html.replace(/~~([^~]+)~~/g, '<del>$1</del>');
-
-    // Paragraphs & breaks
-    html = html.replace(/\n\n+/g, '</p><p class="pad-md-p">');
-    html = html.replace(/\n/g, '<br>');
-
-    // Re-insert placeholders (reverse order handles links that wrap inline code)
-    for (let i = placeholders.length - 1; i >= 0; i--) {
-        html = html.replace(`@@PAD_BLOCK_${i}@@`, () => placeholders[i]);
-    }
-
-    return `<div class="pad-rendered-markdown"><p class="pad-md-p">${html}</p></div>`;
-}
-
-function renderPadPreview() {
-    if (!padPreviewPane) return;
-    const cur = getActivePadFile();
-    padPreviewPane.innerHTML = renderMarkdownToHtml(cur.content || '');
-}
 
 // --- Host Guest Permissions Table ---
 function renderSpGuestList() {
@@ -11262,7 +9605,9 @@ function renderSpGuestList() {
             const checked = e.target.checked;
             const conn = connections.find(c => c.peer === peerId);
             if (conn) {
-                if (!conn.permissions) conn.permissions = { upload: false, chat: true, delete: false, edit: false, whiteboard: false, scratchpad: false };
+                if (!conn.permissions) conn.permissions = {
+    upload: false, chat: true, delete: false, edit: false, whiteboard: false, scratchpad: false, cyberboard: false
+};
                 conn.permissions.scratchpad = checked;
                 conn.send({ type: 'GUEST_PERMISSIONS', permissions: conn.permissions });
                 if (checked) {
@@ -11349,6 +9694,13 @@ function closeScratchpadModal() {
         clearInterval(padHeartbeatTimer);
         padHeartbeatTimer = null;
     }
+    if (typeof isHost !== 'undefined' && isHost && Array.isArray(connections)) {
+        connections.forEach(c => {
+            if (c && c.open && c.isAuthenticated && c.permissions && c.permissions.scratchpad) {
+                safeSend(c, { type: 'SCRATCHPAD_CLOSED' });
+            }
+        });
+    }
     broadcastPadPresence();
 }
 
@@ -11389,6 +9741,8 @@ if (btnPadPreview) {
                 if (padPreviewBtnText) padPreviewBtnText.textContent = 'PREVIEW';
                 btnPadPreview.style.borderColor = 'var(--neon-blue)';
                 btnPadPreview.style.color = 'var(--neon-blue)';
+                btnPadPreview.style.background = '';
+                btnPadPreview.style.boxShadow = '';
             }
         }
     });
@@ -11561,7 +9915,9 @@ if (btnSpAllowAll) {
     btnSpAllowAll.addEventListener('click', () => {
         const activeConns = connections.filter(c => c.open && c.isAuthenticated);
         activeConns.forEach(c => {
-            if (!c.permissions) c.permissions = { upload: false, chat: true, delete: false, edit: false, whiteboard: false, scratchpad: false };
+            if (!c.permissions) c.permissions = {
+    upload: false, chat: true, delete: false, edit: false, whiteboard: false, scratchpad: false, cyberboard: false
+};
             c.permissions.scratchpad = true;
             c.send({ type: 'GUEST_PERMISSIONS', permissions: c.permissions });
             c.send({ type: 'SCRATCHPAD_INVITE', hostName: (typeof getMyAlias === 'function' ? getMyAlias() : 'Host') });
@@ -11580,7 +9936,9 @@ if (btnSpRevokeAll) {
     btnSpRevokeAll.addEventListener('click', () => {
         const activeConns = connections.filter(c => c.open && c.isAuthenticated);
         activeConns.forEach(c => {
-            if (!c.permissions) c.permissions = { upload: false, chat: true, delete: false, edit: false, whiteboard: false, scratchpad: false };
+            if (!c.permissions) c.permissions = {
+    upload: false, chat: true, delete: false, edit: false, whiteboard: false, scratchpad: false, cyberboard: false
+};
             c.permissions.scratchpad = false;
             c.send({ type: 'GUEST_PERMISSIONS', permissions: c.permissions });
             c.send({ type: 'SCRATCHPAD_REVOKED' });
@@ -11596,2261 +9954,6 @@ if (btnSpRevokeAll) {
         showToast("QuickPad access revoked for all guests", "info");
     });
 }
-
-
-// --- WHITEBOARD LOGIC ---
-const whiteboardModal = document.getElementById('whiteboard-modal');
-const btnWhiteboard = document.getElementById('btn-whiteboard');
-const btnWhiteboardClient = document.getElementById('btn-whiteboard-client');
-const btnCloseWhiteboard = document.getElementById('btn-close-whiteboard');
-const btnClearWhiteboard = document.getElementById('btn-clear-whiteboard');
-const btnWbUndo = document.getElementById('btn-wb-undo');
-const btnWbRedo = document.getElementById('btn-wb-redo');
-const btnWbExport = document.getElementById('btn-wb-export');
-
-const wbContainer = document.getElementById('whiteboard-container');
-const wbCanvas = document.getElementById('whiteboard-canvas');
-const wbOverlayCanvas = document.getElementById('whiteboard-overlay-canvas');
-const wbFloatingTextInput = document.getElementById('wb-floating-text-input');
-const wbThemeSelect = document.getElementById('wb-theme-select');
-const wbCustomColor = document.getElementById('wb-custom-color');
-const wbCustomColorPreview = document.getElementById('wb-custom-color-preview');
-
-const btnWbPermissions = document.getElementById('btn-wb-permissions');
-const wbPermissionsPopover = document.getElementById('wb-permissions-popover');
-const wbGuestList = document.getElementById('wb-guest-list');
-const btnWbAllowAll = document.getElementById('btn-wb-allow-all');
-const btnWbRevokeAll = document.getElementById('btn-wb-revoke-all');
-const wbPermCount = document.getElementById('wb-perm-count');
-const wbHostControls = document.getElementById('wb-host-controls');
-
-let wbCtx = null;
-let wbOverlayCtx = null;
-let wbActiveTool = 'pen'; // 'pen', 'glow', 'highlighter', 'eraser', 'line', 'arrow', 'rect', 'circle', 'text', 'laser'
-let wbDrawColor = '#00f0ff';
-let wbBrushSize = 5;
-let currentWbTheme = 'cyber';
-
-const WB_VIRTUAL_WIDTH = 2560;
-const WB_VIRTUAL_HEIGHT = 1600;
-
-let wbZoom = 1;
-let wbPanX = 0;
-let wbPanY = 0;
-let isWbPanning = false;
-let wbStartPanX = 0;
-let wbStartPanY = 0;
-let wbStartMouseX = 0;
-let wbStartMouseY = 0;
-let isWbSpacePressed = false;
-let wbInitialTouchDist = 0;
-let wbInitialZoom = 1;
-
-function initWbCanvasResolution() {
-    if (!wbCanvas) return;
-    if (wbCanvas.width !== WB_VIRTUAL_WIDTH || wbCanvas.height !== WB_VIRTUAL_HEIGHT) {
-        wbCanvas.width = WB_VIRTUAL_WIDTH;
-        wbCanvas.height = WB_VIRTUAL_HEIGHT;
-    }
-    if (wbOverlayCanvas) {
-        if (wbOverlayCanvas.width !== WB_VIRTUAL_WIDTH || wbOverlayCanvas.height !== WB_VIRTUAL_HEIGHT) {
-            wbOverlayCanvas.width = WB_VIRTUAL_WIDTH;
-            wbOverlayCanvas.height = WB_VIRTUAL_HEIGHT;
-        }
-    }
-    if (wbCtx) {
-        wbCtx.imageSmoothingEnabled = true;
-        wbCtx.imageSmoothingQuality = 'high';
-    }
-    if (wbOverlayCtx) {
-        wbOverlayCtx.imageSmoothingEnabled = true;
-        wbOverlayCtx.imageSmoothingQuality = 'high';
-    }
-}
-
-function applyWbTransform() {
-    const stage = document.getElementById('whiteboard-stage');
-    if (stage) {
-        stage.style.transform = `translate(${wbPanX}px, ${wbPanY}px) scale(${wbZoom})`;
-    }
-    const pct = `${Math.round(wbZoom * 100)}%`;
-    const zoomLevelEl = document.getElementById('wb-zoom-level');
-    if (zoomLevelEl) zoomLevelEl.textContent = pct;
-    const hudZoomLevel = document.getElementById('wb-hud-zoom-level');
-    if (hudZoomLevel) hudZoomLevel.textContent = pct;
-}
-
-function fitWbToContainer() {
-    const container = document.getElementById('whiteboard-container');
-    if (!container) return;
-    const cw = container.clientWidth;
-    const ch = container.clientHeight;
-    if (cw <= 0 || ch <= 0) return;
-
-    initWbCanvasResolution();
-
-    const paddingX = cw < 600 ? 16 : 48;
-    const paddingY = ch < 500 ? 16 : 48;
-    const availW = Math.max(100, cw - paddingX);
-    const availH = Math.max(100, ch - paddingY);
-
-    const fitScale = Math.min(availW / WB_VIRTUAL_WIDTH, availH / WB_VIRTUAL_HEIGHT);
-    wbZoom = Math.max(0.08, Math.min(1.0, fitScale));
-
-    wbPanX = Math.round((cw - (WB_VIRTUAL_WIDTH * wbZoom)) / 2);
-    wbPanY = Math.round((ch - (WB_VIRTUAL_HEIGHT * wbZoom)) / 2);
-
-    applyWbTransform();
-}
-
-function setWbZoom(newZoom, centerX = null, centerY = null) {
-    const container = document.getElementById('whiteboard-container');
-    if (!container) return;
-    const prevZoom = wbZoom;
-    const clampedZoom = Math.max(0.08, Math.min(5.0, newZoom));
-    if (Math.abs(clampedZoom - prevZoom) < 0.001) return;
-
-    if (centerX === null || centerY === null) {
-        centerX = container.clientWidth / 2;
-        centerY = container.clientHeight / 2;
-    }
-
-    wbPanX = centerX - (centerX - wbPanX) * (clampedZoom / prevZoom);
-    wbPanY = centerY - (centerY - wbPanY) * (clampedZoom / prevZoom);
-    wbZoom = clampedZoom;
-    applyWbTransform();
-}
-
-function resetWbZoom() {
-    const container = document.getElementById('whiteboard-container');
-    if (!container) return;
-    const cw = container.clientWidth;
-    const ch = container.clientHeight;
-    const paddingX = cw < 600 ? 16 : 48;
-    const paddingY = ch < 500 ? 16 : 48;
-    const fitScale = Math.min((cw - paddingX) / WB_VIRTUAL_WIDTH, (ch - paddingY) / WB_VIRTUAL_HEIGHT);
-    const targetFit = Math.max(0.08, Math.min(1.0, fitScale));
-
-    if (Math.abs(wbZoom - targetFit) < 0.05 && targetFit < 0.95) {
-        wbZoom = 1.0;
-        wbPanX = Math.round((cw - WB_VIRTUAL_WIDTH) / 2);
-        wbPanY = Math.round((ch - WB_VIRTUAL_HEIGHT) / 2);
-        applyWbTransform();
-    } else {
-        fitWbToContainer();
-    }
-}
-
-let isDrawing = false;
-let isDrawingShape = false;
-let shapeStartX = 0;
-let shapeStartY = 0;
-let lastX = 0;
-let lastY = 0;
-
-let wbUndoStack = [];
-let wbRedoStack = [];
-let laserBeacons = [];
-let laserAnimId = null;
-let lastLaserEmitTime = 0;
-
-function renderWbGuestList() {
-    if (!isHost) {
-        if (wbHostControls) wbHostControls.style.display = 'none';
-        return;
-    }
-    if (wbHostControls) wbHostControls.style.display = 'inline-block';
-    if (!wbGuestList) return;
-    
-    const activeConns = connections.filter(c => c.open && c.isAuthenticated);
-    const allowedConns = activeConns.filter(c => c.permissions && c.permissions.whiteboard);
-    if (wbPermCount) wbPermCount.textContent = `${allowedConns.length}/${activeConns.length}`;
-    
-    if (activeConns.length === 0) {
-        wbGuestList.innerHTML = `<div style="color: var(--text-muted); text-align: center; padding: 12px 0;">No guests currently connected</div>`;
-        return;
-    }
-    
-    wbGuestList.innerHTML = '';
-    activeConns.forEach(c => {
-        const alias = (c.profile && c.profile.name) || c.guestAlias || ('Peer ' + c.peer.substring(0, 6));
-        const safeAlias = escapeHtml(alias);
-        const safeColor = sanitizeCssColor((c.profile && c.profile.color) || c.guestColor || 'var(--neon-blue)');
-        const isAllowed = !!(c.permissions && c.permissions.whiteboard);
-        
-        const row = document.createElement('div');
-        row.style.cssText = 'display: flex; justify-content: space-between; align-items: center; padding: 6px 8px; background: rgba(255,255,255,0.04); border-radius: 6px;';
-        row.innerHTML = `
-            <div style="display: flex; align-items: center; gap: 8px; overflow: hidden; max-width: 170px;">
-                <span style="width: 8px; height: 8px; border-radius: 50%; background: ${safeColor}; flex-shrink: 0;"></span>
-                <span style="color: #fff; font-weight: 500; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; font-size: 0.82rem;">${safeAlias}</span>
-            </div>
-            <label class="switch" style="transform: scale(0.85); margin-right: -4px;">
-                <input type="checkbox" class="wb-peer-toggle" data-peer="${escapeHtml(c.peer)}" ${isAllowed ? 'checked' : ''}>
-                <span class="slider"></span>
-            </label>
-        `;
-        wbGuestList.appendChild(row);
-    });
-    
-    wbGuestList.querySelectorAll('.wb-peer-toggle').forEach(input => {
-        input.addEventListener('change', (e) => {
-            const peerId = e.target.dataset.peer;
-            const checked = e.target.checked;
-            const conn = connections.find(c => c.peer === peerId);
-            if (conn) {
-                if (!conn.permissions) conn.permissions = { upload: false, chat: true, delete: false, edit: false, whiteboard: false, scratchpad: false };
-                conn.permissions.whiteboard = checked;
-                conn.send({ type: 'GUEST_PERMISSIONS', permissions: conn.permissions });
-                if (checked) {
-                    conn.send({ type: 'WHITEBOARD_INVITE', hostName: (typeof getMyAlias === 'function' ? getMyAlias() : 'Host') });
-                    if (wbCanvas && wbCanvas.width > 0) {
-                        conn.send({ 
-                            type: 'WHITEBOARD_SYNC', 
-                            image: wbCanvas.toDataURL(),
-                            theme: currentWbTheme 
-                        });
-                    }
-                } else {
-                    conn.send({ type: 'WHITEBOARD_REVOKED' });
-                }
-                renderWbGuestList();
-                if (currentRadarGuestId === peerId) {
-                    const rWb = document.getElementById('radar-perm-whiteboard');
-                    if (rWb) rWb.checked = checked;
-                }
-            }
-        });
-    });
-}
-
-function resizeWbCanvas() {
-    initWbCanvasResolution();
-    fitWbToContainer();
-}
-
-function saveWbState(clearRedo = true) {
-    if (!wbCanvas || wbCanvas.width === 0) return;
-    wbUndoStack.push(wbCanvas.toDataURL());
-    if (wbUndoStack.length > 30) wbUndoStack.shift();
-    if (clearRedo) wbRedoStack = [];
-}
-
-function undoWb(syncPeers = true) {
-    if (!isHost && (!myPermissions || !myPermissions.whiteboard)) {
-        showToast("Whiteboard permission required.", "warning");
-        return;
-    }
-    if (wbUndoStack.length === 0) {
-        showToast("Nothing to undo", "info");
-        return;
-    }
-    wbRedoStack.push(wbCanvas.toDataURL());
-    const prev = wbUndoStack.pop();
-    const img = new Image();
-    img.onload = () => {
-        if (wbCtx) {
-            wbCtx.clearRect(0, 0, wbCanvas.width, wbCanvas.height);
-            wbCtx.drawImage(img, 0, 0, wbCanvas.width, wbCanvas.height);
-        }
-        if (syncPeers) broadcastWbSync();
-    };
-    img.src = prev;
-}
-
-function redoWb(syncPeers = true) {
-    if (!isHost && (!myPermissions || !myPermissions.whiteboard)) {
-        showToast("Whiteboard permission required.", "warning");
-        return;
-    }
-    if (wbRedoStack.length === 0) {
-        showToast("Nothing to redo", "info");
-        return;
-    }
-    wbUndoStack.push(wbCanvas.toDataURL());
-    const next = wbRedoStack.pop();
-    const img = new Image();
-    img.onload = () => {
-        if (wbCtx) {
-            wbCtx.clearRect(0, 0, wbCanvas.width, wbCanvas.height);
-            wbCtx.drawImage(img, 0, 0, wbCanvas.width, wbCanvas.height);
-        }
-        if (syncPeers) broadcastWbSync();
-    };
-    img.src = next;
-}
-
-function broadcastWbSync() {
-    if (!wbCanvas || wbCanvas.width === 0) return;
-    const payload = {
-        type: 'WHITEBOARD_SYNC',
-        image: wbCanvas.toDataURL(),
-        theme: currentWbTheme
-    };
-    if (isHost) {
-        connections.forEach(c => {
-            if (c.open && c.isAuthenticated && c.permissions && c.permissions.whiteboard) {
-                c.send(payload);
-            }
-        });
-    } else if (hostConnection && hostConnection.open) {
-        hostConnection.send(payload);
-    }
-}
-
-function setWbTheme(theme, emit = true) {
-    const allowedThemes = ['cyber', 'blueprint', 'black', 'white', 'classic', 'light'];
-    currentWbTheme = allowedThemes.includes(theme) ? theme : 'cyber';
-    if (wbContainer) {
-        wbContainer.className = 'wb-theme-' + currentWbTheme;
-    }
-    if (wbThemeSelect) {
-        wbThemeSelect.value = currentWbTheme;
-    }
-    if (!emit) return;
-    const payload = { type: 'WHITEBOARD_THEME', theme: currentWbTheme };
-    if (isHost) {
-        connections.forEach(c => {
-            if (c.open && c.isAuthenticated && c.permissions && c.permissions.whiteboard) {
-                safeSend(c, payload);
-            }
-        });
-    } else if (hostConnection && hostConnection.open) {
-        safeSend(hostConnection, payload);
-    }
-}
-
-function exportWbPNG() {
-    if (!wbCanvas || wbCanvas.width === 0) return;
-    const cw = wbCanvas.width;
-    const ch = wbCanvas.height;
-    const expCanvas = document.createElement('canvas');
-    expCanvas.width = cw;
-    expCanvas.height = ch;
-    const expCtx = expCanvas.getContext('2d');
-
-    // Fill background according to current theme
-    if (currentWbTheme === 'cyber') {
-        expCtx.fillStyle = '#080a14';
-        expCtx.fillRect(0, 0, cw, ch);
-        expCtx.strokeStyle = 'rgba(0, 240, 255, 0.08)';
-        expCtx.lineWidth = 1;
-        for (let x = 0; x < cw; x += 30) {
-            expCtx.beginPath(); expCtx.moveTo(x, 0); expCtx.lineTo(x, ch); expCtx.stroke();
-        }
-        for (let y = 0; y < ch; y += 30) {
-            expCtx.beginPath(); expCtx.moveTo(0, y); expCtx.lineTo(cw, y); expCtx.stroke();
-        }
-    } else if (currentWbTheme === 'blueprint') {
-        expCtx.fillStyle = '#061329';
-        expCtx.fillRect(0, 0, cw, ch);
-        expCtx.strokeStyle = 'rgba(56, 189, 248, 0.12)';
-        expCtx.lineWidth = 1;
-        for (let x = 0; x < cw; x += 24) {
-            expCtx.beginPath(); expCtx.moveTo(x, 0); expCtx.lineTo(x, ch); expCtx.stroke();
-        }
-        for (let y = 0; y < ch; y += 24) {
-            expCtx.beginPath(); expCtx.moveTo(0, y); expCtx.lineTo(cw, y); expCtx.stroke();
-        }
-    } else if (currentWbTheme === 'black') {
-        expCtx.fillStyle = '#020307';
-        expCtx.fillRect(0, 0, cw, ch);
-    } else {
-        // Classic Whiteboard
-        expCtx.fillStyle = '#ffffff';
-        expCtx.fillRect(0, 0, cw, ch);
-        expCtx.fillStyle = 'rgba(100, 116, 139, 0.25)';
-        for (let x = 10; x < cw; x += 20) {
-            for (let y = 10; y < ch; y += 20) {
-                expCtx.beginPath(); expCtx.arc(x, y, 1, 0, Math.PI * 2); expCtx.fill();
-            }
-        }
-    }
-
-    // Draw artwork on top
-    expCtx.drawImage(wbCanvas, 0, 0);
-
-    const now = new Date();
-    const dateStr = now.toISOString().slice(0, 10) + '_' + String(now.getHours()).padStart(2, '0') + '-' + String(now.getMinutes()).padStart(2, '0');
-    const filename = `LocalCast_Whiteboard_${dateStr}.png`;
-
-    const link = document.createElement('a');
-    link.download = filename;
-    link.href = expCanvas.toDataURL('image/png');
-    link.click();
-    showToast("🎨 Whiteboard snapshot exported as PNG!", "success");
-}
-
-function clearWhiteboard(emit = true) {
-    if (!wbCtx || !wbCanvas) return;
-    saveWbState(true);
-    wbCtx.clearRect(0, 0, wbCanvas.width, wbCanvas.height);
-    if (wbOverlayCtx) wbOverlayCtx.clearRect(0, 0, wbOverlayCanvas.width, wbOverlayCanvas.height);
-    
-    if (!emit) return;
-    const payload = { type: 'WHITEBOARD_CLEAR' };
-    if (isHost) {
-        connections.forEach(c => {
-            if (c.open && c.isAuthenticated && c.permissions && c.permissions.whiteboard) {
-                c.send(payload);
-            }
-        });
-    } else if (hostConnection && hostConnection.open) {
-        hostConnection.send(payload);
-    }
-}
-
-function drawLine(x0, y0, x1, y1, color, size, tool, emit = false) {
-    if (!wbCtx) return;
-    const activeSize = Math.max(1, Math.min(80, Number(size || wbBrushSize) || 4));
-    const activeColor = sanitizeCssColor(color || wbDrawColor);
-    const activeTool = tool || wbActiveTool;
-
-    wbCtx.save();
-    if (activeTool === 'eraser') {
-        wbCtx.globalCompositeOperation = 'destination-out';
-        wbCtx.lineWidth = activeSize * 3.5;
-        wbCtx.lineCap = 'round';
-        wbCtx.lineJoin = 'round';
-        wbCtx.beginPath();
-        wbCtx.moveTo(x0, y0);
-        wbCtx.lineTo(x1, y1);
-        wbCtx.stroke();
-    } else if (activeTool === 'glow') {
-        wbCtx.globalCompositeOperation = 'source-over';
-        wbCtx.strokeStyle = activeColor;
-        wbCtx.lineWidth = activeSize;
-        wbCtx.lineCap = 'round';
-        wbCtx.lineJoin = 'round';
-        wbCtx.shadowColor = activeColor;
-        wbCtx.shadowBlur = Math.max(10, activeSize * 2.5);
-        wbCtx.beginPath();
-        wbCtx.moveTo(x0, y0);
-        wbCtx.lineTo(x1, y1);
-        wbCtx.stroke();
-    } else if (activeTool === 'highlighter') {
-        wbCtx.globalCompositeOperation = 'source-over';
-        wbCtx.globalAlpha = 0.35;
-        wbCtx.strokeStyle = activeColor;
-        wbCtx.lineWidth = activeSize * 3;
-        wbCtx.lineCap = 'square';
-        wbCtx.lineJoin = 'miter';
-        wbCtx.beginPath();
-        wbCtx.moveTo(x0, y0);
-        wbCtx.lineTo(x1, y1);
-        wbCtx.stroke();
-    } else {
-        // Standard pen
-        wbCtx.globalCompositeOperation = 'source-over';
-        wbCtx.strokeStyle = activeColor;
-        wbCtx.lineWidth = activeSize;
-        wbCtx.lineCap = 'round';
-        wbCtx.lineJoin = 'round';
-        wbCtx.shadowBlur = 0;
-        wbCtx.beginPath();
-        wbCtx.moveTo(x0, y0);
-        wbCtx.lineTo(x1, y1);
-        wbCtx.stroke();
-    }
-    wbCtx.restore();
-
-    if (!emit) return;
-    const w = wbCanvas.width;
-    const h = wbCanvas.height;
-    if (!w || !h) return;
-
-    const payload = {
-        type: 'WHITEBOARD_DRAW',
-        tool: activeTool,
-        x0: x0 / w, y0: y0 / h,
-        x1: x1 / w, y1: y1 / h,
-        color: activeColor,
-        size: activeSize
-    };
-
-    if (isHost) {
-        connections.forEach(c => {
-            if (c.open && c.isAuthenticated && c.permissions && c.permissions.whiteboard) {
-                c.send(payload);
-            }
-        });
-    } else if (hostConnection && hostConnection.open) {
-        hostConnection.send(payload);
-    }
-}
-
-function drawShapeOnCtx(ctx, shape, x0, y0, x1, y1, color, size, isPreview = false) {
-    if (!ctx) return;
-    ctx.save();
-    ctx.strokeStyle = color;
-    ctx.lineWidth = size;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    if (isPreview) {
-        ctx.setLineDash([5, 5]);
-        ctx.shadowColor = color;
-        ctx.shadowBlur = 6;
-    }
-
-    if (shape === 'line') {
-        ctx.beginPath();
-        ctx.moveTo(x0, y0);
-        ctx.lineTo(x1, y1);
-        ctx.stroke();
-    } else if (shape === 'arrow') {
-        ctx.beginPath();
-        ctx.moveTo(x0, y0);
-        ctx.lineTo(x1, y1);
-        ctx.stroke();
-
-        const angle = Math.atan2(y1 - y0, x1 - x0);
-        const headLen = Math.max(14, size * 2.5);
-        ctx.fillStyle = color;
-        ctx.setLineDash([]);
-        ctx.beginPath();
-        ctx.moveTo(x1, y1);
-        ctx.lineTo(x1 - headLen * Math.cos(angle - Math.PI / 7), y1 - headLen * Math.sin(angle - Math.PI / 7));
-        ctx.lineTo(x1 - headLen * Math.cos(angle + Math.PI / 7), y1 - headLen * Math.sin(angle + Math.PI / 7));
-        ctx.closePath();
-        ctx.fill();
-    } else if (shape === 'rect') {
-        const rx = Math.min(x0, x1);
-        const ry = Math.min(y0, y1);
-        const rw = Math.abs(x1 - x0);
-        const rh = Math.abs(y1 - y0);
-        ctx.strokeRect(rx, ry, rw, rh);
-    } else if (shape === 'circle') {
-        const radiusX = Math.abs(x1 - x0) / 2;
-        const radiusY = Math.abs(y1 - y0) / 2;
-        const centerX = Math.min(x0, x1) + radiusX;
-        const centerY = Math.min(y0, y1) + radiusY;
-        ctx.beginPath();
-        ctx.ellipse(centerX, centerY, Math.max(1, radiusX), Math.max(1, radiusY), 0, 0, Math.PI * 2);
-        ctx.stroke();
-    }
-    ctx.restore();
-}
-
-function commitShape(shape, x0, y0, x1, y1, color, size, tool, emit = true) {
-    if (!wbCtx || !wbCanvas) return;
-    if (!emit && typeof saveWbState === 'function') saveWbState(true);
-    const activeColor = color || wbDrawColor;
-    const activeSize = size || wbBrushSize;
-    drawShapeOnCtx(wbCtx, shape, x0, y0, x1, y1, activeColor, activeSize, false);
-
-    if (!emit) return;
-    const w = wbCanvas.width;
-    const h = wbCanvas.height;
-    if (!w || !h) return;
-
-    const payload = {
-        type: 'WHITEBOARD_SHAPE',
-        shape: shape,
-        x0: x0 / w, y0: y0 / h,
-        x1: x1 / w, y1: y1 / h,
-        color: activeColor,
-        size: activeSize,
-        tool: tool || wbActiveTool
-    };
-
-    if (isHost) {
-        connections.forEach(c => {
-            if (c.open && c.isAuthenticated && c.permissions && c.permissions.whiteboard) {
-                c.send(payload);
-            }
-        });
-    } else if (hostConnection && hostConnection.open) {
-        hostConnection.send(payload);
-    }
-}
-
-function commitText(x, y, text, color, size, emit = true) {
-    if (!wbCtx || !wbCanvas || !text) return;
-    if (!emit && typeof saveWbState === 'function') saveWbState(true);
-    const activeColor = color || wbDrawColor;
-    const activeSize = size || wbBrushSize;
-    const fontSize = Math.max(18, activeSize * 4);
-
-    wbCtx.save();
-    wbCtx.font = `bold ${fontSize}px "Courier New", Courier, monospace`;
-    wbCtx.fillStyle = activeColor;
-    wbCtx.textBaseline = 'top';
-    wbCtx.shadowColor = activeColor;
-    wbCtx.shadowBlur = 8;
-    wbCtx.fillText(text, x, y);
-    wbCtx.restore();
-
-    if (!emit) return;
-    const w = wbCanvas.width;
-    const h = wbCanvas.height;
-    if (!w || !h) return;
-
-    const payload = {
-        type: 'WHITEBOARD_TEXT',
-        x: x / w, y: y / h,
-        text: text,
-        color: activeColor,
-        size: activeSize
-    };
-
-    if (isHost) {
-        connections.forEach(c => {
-            if (c.open && c.isAuthenticated && c.permissions && c.permissions.whiteboard) {
-                c.send(payload);
-            }
-        });
-    } else if (hostConnection && hostConnection.open) {
-        hostConnection.send(payload);
-    }
-}
-
-function handleLaserPoint(x, y, color, peerName) {
-    laserBeacons.push({
-        x, y,
-        color: color || '#ff0055',
-        name: peerName || 'User',
-        expires: Date.now() + 1400
-    });
-    if (!laserAnimId) {
-        laserAnimId = requestAnimationFrame(renderLaserOverlay);
-    }
-}
-
-function renderLaserOverlay() {
-    if (!wbOverlayCtx || !wbOverlayCanvas) return;
-    const now = Date.now();
-    laserBeacons = laserBeacons.filter(b => b.expires > now);
-
-    wbOverlayCtx.clearRect(0, 0, wbOverlayCanvas.width, wbOverlayCanvas.height);
-
-    // Group the latest active beacon per peer so only ONE solid name badge is rendered
-    const latestByUser = new Map();
-    laserBeacons.forEach(b => {
-        const key = b.name || 'User';
-        const existing = latestByUser.get(key);
-        if (!existing || b.expires > existing.expires) {
-            latestByUser.set(key, b);
-        }
-    });
-
-    // 1. Draw glowing laser trails (without duplicate name badges)
-    laserBeacons.forEach(b => {
-        const timeLeft = b.expires - now;
-        const alpha = Math.min(1, timeLeft / 1100);
-        
-        wbOverlayCtx.save();
-        wbOverlayCtx.globalAlpha = alpha;
-
-        // Outer glow halo
-        const grad = wbOverlayCtx.createRadialGradient(b.x, b.y, 1, b.x, b.y, 16);
-        const safeColor = (typeof b.color === 'string' && !b.color.startsWith('var(')) ? b.color : '#00f0ff';
-        try {
-            grad.addColorStop(0, safeColor);
-            grad.addColorStop(0.5, safeColor);
-        } catch (e) {
-            grad.addColorStop(0, '#00f0ff');
-            grad.addColorStop(0.5, '#00f0ff');
-        }
-        grad.addColorStop(1, 'transparent');
-        wbOverlayCtx.fillStyle = grad;
-        wbOverlayCtx.beginPath();
-        wbOverlayCtx.arc(b.x, b.y, 16, 0, Math.PI * 2);
-        wbOverlayCtx.fill();
-
-        // Core bright center
-        wbOverlayCtx.fillStyle = '#ffffff';
-        wbOverlayCtx.beginPath();
-        wbOverlayCtx.arc(b.x, b.y, 3.5, 0, Math.PI * 2);
-        wbOverlayCtx.fill();
-
-        wbOverlayCtx.restore();
-    });
-
-    // 2. Draw a SINGLE SOLID name badge at each peer's most recent pointer position
-    latestByUser.forEach((b) => {
-        const timeLeft = b.expires - now;
-        // Badge is solid the entire time laser is active; gentle fade only at very end
-        const badgeAlpha = timeLeft > 350 ? 1.0 : Math.max(0, timeLeft / 350);
-
-        wbOverlayCtx.save();
-        wbOverlayCtx.globalAlpha = badgeAlpha;
-        wbOverlayCtx.font = 'bold 11px "Courier New", Courier, monospace';
-        const tagText = `⚡ ${b.name}`;
-        const tagWidth = wbOverlayCtx.measureText(tagText).width;
-        const padX = 8;
-        const boxW = Math.max(tagWidth + (padX * 2), 48);
-        const boxH = 20;
-        const boxX = b.x - boxW / 2;
-        const boxY = b.y - 30;
-
-        // Solid dark background for nameplate badge
-        const safeBadgeColor = (typeof b.color === 'string' && !b.color.startsWith('var(')) ? b.color : '#00f0ff';
-        wbOverlayCtx.fillStyle = 'rgba(6, 9, 18, 0.96)';
-        wbOverlayCtx.strokeStyle = safeBadgeColor;
-        wbOverlayCtx.lineWidth = 1.5;
-        wbOverlayCtx.beginPath();
-        if (wbOverlayCtx.roundRect) {
-            wbOverlayCtx.roundRect(boxX, boxY, boxW, boxH, 4);
-        } else {
-            wbOverlayCtx.rect(boxX, boxY, boxW, boxH);
-        }
-        wbOverlayCtx.fill();
-        wbOverlayCtx.stroke();
-
-        // Solid neon text
-        wbOverlayCtx.fillStyle = safeBadgeColor;
-        wbOverlayCtx.textAlign = 'center';
-        wbOverlayCtx.textBaseline = 'middle';
-        wbOverlayCtx.fillText(tagText, b.x, boxY + boxH / 2);
-
-        wbOverlayCtx.restore();
-    });
-
-    if (laserBeacons.length > 0) {
-        laserAnimId = requestAnimationFrame(renderLaserOverlay);
-    } else {
-        laserAnimId = null;
-    }
-}
-
-function openWhiteboardModal() {
-    if (!isHost && (!myPermissions || !myPermissions.whiteboard)) {
-        cyberAlert("You do not have permission to access the whiteboard. Ask the host for access.", "PERMISSION DENIED");
-        return;
-    }
-    if (whiteboardModal) {
-        whiteboardModal.classList.remove('hidden');
-        initWbCanvasResolution();
-        fitWbToContainer();
-        if (wbHostControls) wbHostControls.style.display = isHost ? 'inline-block' : 'none';
-        if (isHost) renderWbGuestList();
-        setTimeout(fitWbToContainer, 30);
-        setTimeout(fitWbToContainer, 150);
-        setTimeout(fitWbToContainer, 350);
-        if (!isHost && hostConnection && hostConnection.open) {
-            hostConnection.send({ type: 'REQUEST_WHITEBOARD' });
-        }
-    }
-}
-
-if (wbCanvas) {
-    wbCtx = wbCanvas.getContext('2d');
-    if (wbOverlayCanvas) wbOverlayCtx = wbOverlayCanvas.getContext('2d');
-    initWbCanvasResolution();
-    
-    window.addEventListener('resize', () => {
-        if (whiteboardModal && !whiteboardModal.classList.contains('hidden')) {
-            if (wbZoom <= 1.05) {
-                fitWbToContainer();
-            }
-        }
-    });
-
-    if (btnWhiteboard) btnWhiteboard.addEventListener('click', openWhiteboardModal);
-    if (btnWhiteboardClient) btnWhiteboardClient.addEventListener('click', openWhiteboardModal);
-    const btnWhiteboardHeader = document.getElementById('btn-whiteboard-header');
-    if (btnWhiteboardHeader) btnWhiteboardHeader.addEventListener('click', openWhiteboardModal);
-
-    // Tool switching
-    document.querySelectorAll('.wb-tool-btn').forEach(btn => {
-        btn.addEventListener('click', (e) => {
-            const tool = btn.dataset.tool;
-            if (!tool) return;
-            document.querySelectorAll('.wb-tool-btn').forEach(b => b.classList.remove('active'));
-            btn.classList.add('active');
-            wbActiveTool = tool;
-
-            const btnWbHudPan = document.getElementById('btn-wb-hud-pan');
-            if (btnWbHudPan) btnWbHudPan.classList.toggle('active', tool === 'pan');
-
-            if (wbContainer) {
-                if (tool === 'laser') wbContainer.style.cursor = 'crosshair';
-                else if (tool === 'eraser') wbContainer.style.cursor = 'cell';
-                else if (tool === 'text') wbContainer.style.cursor = 'text';
-                else if (tool === 'pan') wbContainer.style.cursor = 'grab';
-                else wbContainer.style.cursor = 'crosshair';
-            }
-        });
-    });
-
-    // Brush size switching
-    document.querySelectorAll('.wb-size-btn').forEach(btn => {
-        btn.addEventListener('click', () => {
-            const size = parseInt(btn.dataset.size, 10);
-            if (!size) return;
-            document.querySelectorAll('.wb-size-btn').forEach(b => b.classList.remove('active'));
-            btn.classList.add('active');
-            wbBrushSize = size;
-        });
-    });
-
-    // Color Swatches
-    document.querySelectorAll('.wb-color-swatch').forEach(swatch => {
-        swatch.addEventListener('click', (e) => {
-            document.querySelectorAll('.wb-color-swatch').forEach(s => s.classList.remove('active'));
-            const target = e.currentTarget || e.target;
-            target.classList.add('active');
-            wbDrawColor = target.dataset.color;
-            if (wbCustomColor) wbCustomColor.value = wbDrawColor;
-            if (wbCustomColorPreview) wbCustomColorPreview.style.background = wbDrawColor;
-        });
-    });
-
-    // Custom Color input
-    if (wbCustomColor) {
-        wbCustomColor.addEventListener('input', (e) => {
-            document.querySelectorAll('.wb-color-swatch').forEach(s => s.classList.remove('active'));
-            wbDrawColor = e.target.value;
-            if (wbCustomColorPreview) wbCustomColorPreview.style.background = wbDrawColor;
-        });
-    }
-
-    // Theme selector
-    if (wbThemeSelect) {
-        wbThemeSelect.addEventListener('change', (e) => {
-            setWbTheme(e.target.value, true);
-        });
-    }
-
-    // Undo / Redo
-    if (btnWbUndo) btnWbUndo.addEventListener('click', () => undoWb(true));
-    if (btnWbRedo) btnWbRedo.addEventListener('click', () => redoWb(true));
-
-    // Export PNG
-    if (btnWbExport) btnWbExport.addEventListener('click', exportWbPNG);
-
-    // Clear Whiteboard
-    if (btnClearWhiteboard) {
-        btnClearWhiteboard.addEventListener('click', () => {
-            if (!isHost && (!myPermissions || !myPermissions.whiteboard)) {
-                showToast("Whiteboard permission required.", "warning");
-                return;
-            }
-            cyberConfirm("Are you sure you want to clear the entire whiteboard for all users?", "CLEAR WHITEBOARD").then(ok => {
-                if (ok) clearWhiteboard(true);
-            });
-        });
-    }
-
-    // Keyboard Shortcuts for Whiteboard
-    window.addEventListener('keydown', (e) => {
-        if (!whiteboardModal || whiteboardModal.classList.contains('hidden')) return;
-        if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
-
-        if (e.code === 'Space' && !e.repeat) {
-            e.preventDefault();
-            isWbSpacePressed = true;
-            if (wbContainer) wbContainer.classList.add('panning');
-        } else if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) {
-            e.preventDefault();
-            if (e.shiftKey) redoWb(true);
-            else undoWb(true);
-        } else if ((e.ctrlKey || e.metaKey) && (e.key === 'y' || e.key === 'Y')) {
-            e.preventDefault();
-            redoWb(true);
-        } else if (e.key === '+' || e.key === '=') {
-            e.preventDefault();
-            setWbZoom(wbZoom * 1.25);
-        } else if (e.key === '-' || e.key === '_') {
-            e.preventDefault();
-            setWbZoom(wbZoom / 1.25);
-        } else if (e.key === '0') {
-            e.preventDefault();
-            resetWbZoom();
-        }
-    });
-
-    window.addEventListener('keyup', (e) => {
-        if (e.code === 'Space') {
-            isWbSpacePressed = false;
-            if (wbContainer && wbActiveTool !== 'pan') {
-                wbContainer.classList.remove('panning', 'panning-active');
-            }
-        }
-    });
-
-    if (btnCloseWhiteboard) {
-        btnCloseWhiteboard.addEventListener('click', () => {
-            if (whiteboardModal) whiteboardModal.classList.add('hidden');
-            if (wbPermissionsPopover) wbPermissionsPopover.classList.add('hidden');
-            if (wbFloatingTextInput) wbFloatingTextInput.classList.add('hidden');
-        });
-    }
-
-    if (btnWbPermissions && wbPermissionsPopover) {
-        btnWbPermissions.addEventListener('click', (e) => {
-            e.stopPropagation();
-            wbPermissionsPopover.classList.toggle('hidden');
-            if (!wbPermissionsPopover.classList.contains('hidden')) {
-                renderWbGuestList();
-            }
-        });
-        wbPermissionsPopover.addEventListener('click', (e) => e.stopPropagation());
-        document.addEventListener('click', (e) => {
-            if (wbPermissionsPopover && !wbPermissionsPopover.classList.contains('hidden') && wbHostControls && !wbHostControls.contains(e.target)) {
-                wbPermissionsPopover.classList.add('hidden');
-            }
-        });
-    }
-
-    if (btnWbAllowAll) {
-        btnWbAllowAll.addEventListener('click', () => {
-            const activeConns = connections.filter(c => c.open && c.isAuthenticated);
-            activeConns.forEach(c => {
-                if (!c.permissions) c.permissions = { upload: false, chat: true, delete: false, edit: false, whiteboard: false, scratchpad: false };
-                c.permissions.whiteboard = true;
-                c.send({ type: 'GUEST_PERMISSIONS', permissions: c.permissions });
-                c.send({ type: 'WHITEBOARD_INVITE', hostName: (typeof getMyAlias === 'function' ? getMyAlias() : 'Host') });
-                if (wbCanvas && wbCanvas.width > 0) {
-                    c.send({ 
-                        type: 'WHITEBOARD_SYNC', 
-                        image: wbCanvas.toDataURL(),
-                        theme: currentWbTheme 
-                    });
-                }
-            });
-            renderWbGuestList();
-            if (currentRadarGuestId) {
-                const rWb = document.getElementById('radar-perm-whiteboard');
-                if (rWb) rWb.checked = true;
-            }
-            showToast("Whiteboard access granted to all guests", "success");
-        });
-    }
-
-    if (btnWbRevokeAll) {
-        btnWbRevokeAll.addEventListener('click', () => {
-            const activeConns = connections.filter(c => c.open && c.isAuthenticated);
-            activeConns.forEach(c => {
-                if (!c.permissions) c.permissions = { upload: false, chat: true, delete: false, edit: false, whiteboard: false, scratchpad: false };
-                c.permissions.whiteboard = false;
-                c.send({ type: 'GUEST_PERMISSIONS', permissions: c.permissions });
-                c.send({ type: 'WHITEBOARD_REVOKED' });
-            });
-            renderWbGuestList();
-            if (currentRadarGuestId) {
-                const rWb = document.getElementById('radar-perm-whiteboard');
-                if (rWb) rWb.checked = false;
-            }
-            showToast("Whiteboard access revoked for all guests", "info");
-        });
-    }
-
-    function getPos(e) {
-        const rect = wbCanvas.getBoundingClientRect();
-        let clientX = e.clientX;
-        let clientY = e.clientY;
-        if (e.touches && e.touches.length > 0) {
-            clientX = e.touches[0].clientX;
-            clientY = e.touches[0].clientY;
-        } else if (e.changedTouches && e.changedTouches.length > 0) {
-            clientX = e.changedTouches[0].clientX;
-            clientY = e.changedTouches[0].clientY;
-        }
-        const scaleX = rect.width ? (wbCanvas.width / rect.width) : 1;
-        const scaleY = rect.height ? (wbCanvas.height / rect.height) : 1;
-        return { x: (clientX - rect.left) * scaleX, y: (clientY - rect.top) * scaleY };
-    }
-
-    let wbTextPendingX = 0;
-    let wbTextPendingY = 0;
-    let wbTextInputOpenedAt = 0;
-
-    // Pointer event handling
-    function onDown(e) {
-        if (!isHost && (!myPermissions || !myPermissions.whiteboard)) {
-            showToast("Whiteboard permission required.", "warning");
-            return;
-        }
-
-        if (e.touches && e.touches.length === 2) {
-            isDrawing = false;
-            isDrawingShape = false;
-            if (wbOverlayCtx) wbOverlayCtx.clearRect(0, 0, wbOverlayCanvas.width, wbOverlayCanvas.height);
-            wbInitialTouchDist = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
-            wbInitialZoom = wbZoom;
-            isWbPanning = false;
-            return;
-        }
-
-        if (wbActiveTool === 'pan' || isWbSpacePressed || e.button === 1) {
-            isWbPanning = true;
-            wbStartPanX = wbPanX;
-            wbStartPanY = wbPanY;
-            const clientX = (e.touches && e.touches.length > 0) ? e.touches[0].clientX : e.clientX;
-            const clientY = (e.touches && e.touches.length > 0) ? e.touches[0].clientY : e.clientY;
-            wbStartMouseX = clientX;
-            wbStartMouseY = clientY;
-            if (wbContainer) wbContainer.classList.add('panning-active');
-            return;
-        }
-
-        const pos = getPos(e);
-
-        if (wbActiveTool === 'text') {
-            if (!wbFloatingTextInput) return;
-            e.preventDefault();
-            e.stopPropagation();
-
-            const stage = document.getElementById('whiteboard-stage');
-            const stageW = (stage && stage.clientWidth) ? stage.clientWidth : wbCanvas.width;
-            const stageH = (stage && stage.clientHeight) ? stage.clientHeight : wbCanvas.height;
-            const stageX = (pos.x / wbCanvas.width) * stageW;
-            const stageY = (pos.y / wbCanvas.height) * stageH;
-
-            // If input is already open with text, commit previous text first
-            if (!wbFloatingTextInput.classList.contains('hidden') && wbFloatingTextInput.value.trim()) {
-                const prevText = wbFloatingTextInput.value.trim();
-                saveWbState(true);
-                commitText(wbTextPendingX, wbTextPendingY, prevText, wbDrawColor, wbBrushSize, true);
-                wbFloatingTextInput.value = '';
-            }
-
-            wbTextPendingX = pos.x;
-            wbTextPendingY = pos.y;
-
-            wbFloatingTextInput.style.left = stageX + 'px';
-            wbFloatingTextInput.style.top = stageY + 'px';
-            wbFloatingTextInput.style.color = wbDrawColor;
-            wbFloatingTextInput.style.borderColor = wbDrawColor;
-            wbFloatingTextInput.style.caretColor = wbDrawColor;
-            wbFloatingTextInput.value = '';
-            wbFloatingTextInput.classList.remove('hidden');
-
-            wbTextInputOpenedAt = Date.now();
-            setTimeout(() => {
-                wbFloatingTextInput.focus();
-            }, 30);
-
-            const commitAndClose = () => {
-                const text = wbFloatingTextInput.value.trim();
-                wbFloatingTextInput.classList.add('hidden');
-                wbFloatingTextInput.onkeydown = null;
-                wbFloatingTextInput.onblur = null;
-                if (text) {
-                    saveWbState(true);
-                    commitText(wbTextPendingX, wbTextPendingY, text, wbDrawColor, wbBrushSize, true);
-                    wbFloatingTextInput.value = '';
-                }
-            };
-
-            wbFloatingTextInput.onkeydown = (ke) => {
-                if (ke.key === 'Enter') {
-                    ke.preventDefault();
-                    commitAndClose();
-                } else if (ke.key === 'Escape') {
-                    ke.preventDefault();
-                    wbFloatingTextInput.value = '';
-                    wbFloatingTextInput.classList.add('hidden');
-                }
-            };
-
-            wbFloatingTextInput.onblur = () => {
-                if (Date.now() - wbTextInputOpenedAt < 350) return; // Prevent premature hide on open
-                commitAndClose();
-            };
-            return;
-        }
-
-        if (wbActiveTool === 'laser') {
-            isDrawing = true;
-            handleLaserPoint(pos.x, pos.y, wbDrawColor, typeof getMyAlias === 'function' ? getMyAlias() : 'You');
-            emitLaserPoint(pos.x, pos.y);
-            return;
-        }
-
-        const isShape = ['line', 'arrow', 'rect', 'circle'].includes(wbActiveTool);
-        if (isShape) {
-            isDrawingShape = true;
-            shapeStartX = pos.x;
-            shapeStartY = pos.y;
-            return;
-        }
-
-        // Pen, glow, highlighter, eraser
-        saveWbState(true);
-        isDrawing = true;
-        lastX = pos.x;
-        lastY = pos.y;
-        drawLine(pos.x, pos.y, pos.x + 0.1, pos.y + 0.1, wbDrawColor, wbBrushSize, wbActiveTool, true);
-    }
-
-    function emitLaserPoint(x, y) {
-        const now = Date.now();
-        if (now - lastLaserEmitTime < 35) return; // 30fps throttle
-        lastLaserEmitTime = now;
-        const w = wbCanvas.width;
-        const h = wbCanvas.height;
-        if (!w || !h) return;
-
-        const payload = {
-            type: 'WHITEBOARD_LASER',
-            x: x / w, y: y / h,
-            color: wbDrawColor,
-            peerName: typeof getMyAlias === 'function' ? getMyAlias() : 'Peer'
-        };
-
-        if (isHost) {
-            connections.forEach(c => {
-                if (c.open && c.isAuthenticated && c.permissions && c.permissions.whiteboard) {
-                    c.send(payload);
-                }
-            });
-        } else if (hostConnection && hostConnection.open) {
-            hostConnection.send(payload);
-        }
-    }
-
-    function onMove(e) {
-        if (e.touches && e.touches.length === 2 && wbInitialTouchDist > 0) {
-            const dist = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
-            if (dist > 0 && wbContainer) {
-                const rect = wbContainer.getBoundingClientRect();
-                const midX = ((e.touches[0].clientX + e.touches[1].clientX) / 2) - rect.left;
-                const midY = ((e.touches[0].clientY + e.touches[1].clientY) / 2) - rect.top;
-                setWbZoom(wbInitialZoom * (dist / wbInitialTouchDist), midX, midY);
-            }
-            return;
-        }
-
-        if (isWbPanning) {
-            const clientX = (e.touches && e.touches.length > 0) ? e.touches[0].clientX : e.clientX;
-            const clientY = (e.touches && e.touches.length > 0) ? e.touches[0].clientY : e.clientY;
-            wbPanX = wbStartPanX + (clientX - wbStartMouseX);
-            wbPanY = wbStartPanY + (clientY - wbStartMouseY);
-            applyWbTransform();
-            return;
-        }
-
-        const pos = getPos(e);
-
-        if (wbActiveTool === 'laser' && isDrawing) {
-            handleLaserPoint(pos.x, pos.y, wbDrawColor, typeof getMyAlias === 'function' ? getMyAlias() : 'You');
-            emitLaserPoint(pos.x, pos.y);
-            return;
-        }
-
-        if (isDrawingShape && wbOverlayCtx) {
-            wbOverlayCtx.clearRect(0, 0, wbOverlayCanvas.width, wbOverlayCanvas.height);
-            drawShapeOnCtx(wbOverlayCtx, wbActiveTool, shapeStartX, shapeStartY, pos.x, pos.y, wbDrawColor, wbBrushSize, true);
-            return;
-        }
-
-        if (!isDrawing) return;
-        drawLine(lastX, lastY, pos.x, pos.y, wbDrawColor, wbBrushSize, wbActiveTool, true);
-        lastX = pos.x;
-        lastY = pos.y;
-    }
-
-    function onUp(e) {
-        if (isWbPanning) {
-            isWbPanning = false;
-            if (wbContainer) wbContainer.classList.remove('panning-active');
-            return;
-        }
-        if (e && e.touches && e.touches.length < 2) {
-            wbInitialTouchDist = 0;
-        }
-
-        if (isDrawingShape) {
-            isDrawingShape = false;
-            const pos = getPos(e);
-            if (wbOverlayCtx) wbOverlayCtx.clearRect(0, 0, wbOverlayCanvas.width, wbOverlayCanvas.height);
-            saveWbState(true);
-            commitShape(wbActiveTool, shapeStartX, shapeStartY, pos.x, pos.y, wbDrawColor, wbBrushSize, wbActiveTool, true);
-            return;
-        }
-
-        if (!isDrawing) return;
-        isDrawing = false;
-    }
-
-    // Whiteboard Image Stamping System
-    const btnWbStamp = document.getElementById('btn-wb-stamp');
-    const wbStampFileInput = document.getElementById('wb-stamp-file-input');
-    const wbStampDropOverlay = document.getElementById('wb-stamp-drop-overlay');
-
-    window.stampImageOnWhiteboard = function(dataUrl, targetX, targetY, normW = null, normH = null, emit = true) {
-        if (!wbCtx || !wbCanvas) return;
-        const safeDataUrl = sanitizeWhiteboardImageUrl(dataUrl);
-        if (!safeDataUrl) return;
-        if (emit && !isHost && (!myPermissions || !myPermissions.whiteboard)) {
-            showToast("Whiteboard permission required.", "warning");
-            return;
-        }
-        initWbCanvasResolution();
-        const img = new Image();
-        img.onload = () => {
-            saveWbState(true);
-            let drawX, drawY, drawW, drawH;
-            if (normW !== null && normH !== null) {
-                drawX = targetX * wbCanvas.width;
-                drawY = targetY * wbCanvas.height;
-                drawW = normW * wbCanvas.width;
-                drawH = normH * wbCanvas.height;
-            } else {
-                const maxW = wbCanvas.width * 0.70;
-                const maxH = wbCanvas.height * 0.70;
-                let scale = Math.min(maxW / img.width, maxH / img.height);
-                if (scale > 1) scale = 1;
-                drawW = img.width * scale;
-                drawH = img.height * scale;
-                drawX = Math.max(10, Math.min(wbCanvas.width - drawW - 10, targetX - drawW / 2));
-                drawY = Math.max(10, Math.min(wbCanvas.height - drawH - 10, targetY - drawH / 2));
-            }
-
-            wbCtx.imageSmoothingEnabled = true;
-            wbCtx.imageSmoothingQuality = 'high';
-            wbCtx.drawImage(img, drawX, drawY, drawW, drawH);
-
-            if (emit) {
-                showToast("🖼️ Image stamped onto whiteboard!", "success");
-                const payload = {
-                    type: 'WHITEBOARD_STAMP',
-                    image: safeDataUrl,
-                    x: drawX / wbCanvas.width,
-                    y: drawY / wbCanvas.height,
-                    w: drawW / wbCanvas.width,
-                    h: drawH / wbCanvas.height
-                };
-                if (isHost) {
-                    connections.forEach(c => {
-                        if (c.open && c.isAuthenticated && c.permissions && c.permissions.whiteboard) {
-                            safeSend(c, payload);
-                        }
-                    });
-                } else if (hostConnection && hostConnection.open) {
-                    safeSend(hostConnection, payload);
-                }
-            }
-        };
-        img.src = safeDataUrl;
-    };
-
-    if (btnWbStamp && wbStampFileInput) {
-        btnWbStamp.addEventListener('click', () => wbStampFileInput.click());
-        wbStampFileInput.addEventListener('change', (e) => {
-            const file = e.target.files && e.target.files[0];
-            if (file && file.type.startsWith('image/')) {
-                const reader = new FileReader();
-                reader.onload = (re) => stampImageOnWhiteboard(re.target.result, WB_VIRTUAL_WIDTH / 2, WB_VIRTUAL_HEIGHT / 2);
-                reader.readAsDataURL(file);
-            }
-            wbStampFileInput.value = '';
-        });
-    }
-
-    if (wbContainer) {
-        let wbDragCounter = 0;
-        wbContainer.addEventListener('dragenter', (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            wbDragCounter++;
-            if (wbStampDropOverlay) wbStampDropOverlay.classList.remove('hidden');
-        });
-        wbContainer.addEventListener('dragleave', (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            wbDragCounter--;
-            if (wbDragCounter <= 0 && wbStampDropOverlay) {
-                wbStampDropOverlay.classList.add('hidden');
-                wbDragCounter = 0;
-            }
-        });
-        wbContainer.addEventListener('dragover', (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
-        });
-        wbContainer.addEventListener('drop', (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            wbDragCounter = 0;
-            if (wbStampDropOverlay) wbStampDropOverlay.classList.add('hidden');
-            if (e.dataTransfer && e.dataTransfer.files) {
-                const files = Array.from(e.dataTransfer.files).filter(f => f.type.startsWith('image/'));
-                if (files.length > 0) {
-                    const pos = getPos(e);
-                    const reader = new FileReader();
-                    reader.onload = (re) => stampImageOnWhiteboard(re.target.result, pos.x, pos.y);
-                    reader.readAsDataURL(files[0]);
-                }
-            }
-        });
-    }
-
-    window.addEventListener('paste', (e) => {
-        if (!whiteboardModal || whiteboardModal.classList.contains('hidden')) return;
-        if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
-        if (e.clipboardData && e.clipboardData.items) {
-            for (const item of e.clipboardData.items) {
-                if (item.type.startsWith('image/')) {
-                    const blob = item.getAsFile();
-                    if (blob) {
-                        const reader = new FileReader();
-                        reader.onload = (re) => stampImageOnWhiteboard(re.target.result, WB_VIRTUAL_WIDTH / 2, WB_VIRTUAL_HEIGHT / 2);
-                        reader.readAsDataURL(blob);
-                        break;
-                    }
-                }
-            }
-        }
-    });
-
-    wbCanvas.addEventListener('mousedown', onDown);
-    wbCanvas.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
-    
-    wbCanvas.addEventListener('touchstart', (e) => { e.preventDefault(); onDown(e); }, { passive: false });
-    wbCanvas.addEventListener('touchmove', (e) => { e.preventDefault(); onMove(e); }, { passive: false });
-    window.addEventListener('touchend', onUp);
-    window.addEventListener('touchcancel', onUp);
-
-    if (wbFloatingTextInput) {
-        wbFloatingTextInput.addEventListener('mousedown', (e) => e.stopPropagation());
-        wbFloatingTextInput.addEventListener('pointerdown', (e) => e.stopPropagation());
-        wbFloatingTextInput.addEventListener('click', (e) => e.stopPropagation());
-        wbFloatingTextInput.addEventListener('touchstart', (e) => e.stopPropagation());
-    }
-
-    // Zoom & Pan Toolbar and HUD Controls
-    const btnWbZoomIn = document.getElementById('btn-wb-zoom-in');
-    const btnWbZoomOut = document.getElementById('btn-wb-zoom-out');
-    const btnWbZoomReset = document.getElementById('btn-wb-zoom-reset');
-    const btnWbHudZoomIn = document.getElementById('btn-wb-hud-zoom-in');
-    const btnWbHudZoomOut = document.getElementById('btn-wb-hud-zoom-out');
-    const wbHudZoomLevel = document.getElementById('wb-hud-zoom-level');
-    const btnWbHudPan = document.getElementById('btn-wb-hud-pan');
-
-    if (btnWbZoomIn) btnWbZoomIn.addEventListener('click', () => setWbZoom(wbZoom * 1.25));
-    if (btnWbZoomOut) btnWbZoomOut.addEventListener('click', () => setWbZoom(wbZoom / 1.25));
-    if (btnWbZoomReset) btnWbZoomReset.addEventListener('click', resetWbZoom);
-
-    if (btnWbHudZoomIn) btnWbHudZoomIn.addEventListener('click', () => setWbZoom(wbZoom * 1.25));
-    if (btnWbHudZoomOut) btnWbHudZoomOut.addEventListener('click', () => setWbZoom(wbZoom / 1.25));
-    if (wbHudZoomLevel) wbHudZoomLevel.addEventListener('click', resetWbZoom);
-
-    if (btnWbHudPan) {
-        btnWbHudPan.addEventListener('click', () => {
-            const panBtn = document.getElementById('btn-wb-tool-pan');
-            if (wbActiveTool === 'pan') {
-                const penBtn = document.querySelector('.wb-tool-btn[data-tool="pen"]');
-                if (penBtn) penBtn.click();
-            } else if (panBtn) {
-                panBtn.click();
-            }
-        });
-    }
-
-    // Mouse wheel cursor-centered zoom
-    if (wbContainer) {
-        wbContainer.addEventListener('wheel', (e) => {
-            if (!whiteboardModal || whiteboardModal.classList.contains('hidden')) return;
-            e.preventDefault();
-            const rect = wbContainer.getBoundingClientRect();
-            const mouseX = e.clientX - rect.left;
-            const mouseY = e.clientY - rect.top;
-            const factor = e.deltaY < 0 ? 1.15 : 0.87;
-            setWbZoom(wbZoom * factor, mouseX, mouseY);
-        }, { passive: false });
-    }
-}
-
-// --- LOW-LATENCY P2P SCREEN SHARING LOGIC ---
-const screenshareModal = document.getElementById('screenshare-modal');
-const screenshareVideo = document.getElementById('screenshare-video');
-const screenshareSharerBadge = document.getElementById('screenshare-sharer-badge');
-const btnScreensharePip = document.getElementById('btn-screenshare-pip');
-const btnScreenshareFullscreen = document.getElementById('btn-screenshare-fullscreen');
-const btnScreenshareStop = document.getElementById('btn-screenshare-stop');
-const btnCloseScreenshare = document.getElementById('btn-close-screenshare');
-
-const btnScreenshareHeader = document.getElementById('btn-screenshare-header');
-const btnScreenshareHost = document.getElementById('btn-screenshare-host');
-const btnScreenshareClient = document.getElementById('btn-screenshare-client');
-
-let localScreenStream = null;
-let activeScreenCalls = {};
-let isScreenSharing = false;
-let currentScreenSharerId = null;
-
-function optimizeScreenShareCall(call) {
-    if (!call) return;
-    const applyOptimization = async () => {
-        try {
-            const pc = call.peerConnection;
-            if (!pc || typeof pc.getSenders !== 'function') return;
-            const senders = pc.getSenders();
-            for (const sender of senders) {
-                if (sender && sender.track && sender.track.kind === 'video') {
-                    const params = sender.getParameters ? sender.getParameters() : null;
-                    if (params) {
-                        if (!params.encodings || params.encodings.length === 0) {
-                            params.encodings = [{}];
-                        }
-                        params.encodings[0].maxBitrate = 1800000; // 1.8 Mbps cap: prevents multi-peer bandwidth saturation
-                        params.encodings[0].maxFramerate = 30;
-                        if ('degradationPreference' in params) {
-                            params.degradationPreference = 'maintain-resolution';
-                        }
-                        try {
-                            await sender.setParameters(params);
-                        } catch(e) {}
-                    }
-                }
-            }
-        } catch (e) {
-            console.debug("Screen share sender tuning deferred:", e);
-        }
-    };
-
-    if (call.peerConnection) {
-        applyOptimization();
-        try {
-            call.peerConnection.addEventListener('connectionstatechange', applyOptimization);
-        } catch(e) {}
-    }
-    setTimeout(applyOptimization, 400);
-    setTimeout(applyOptimization, 1200);
-    setTimeout(applyOptimization, 2500);
-}
-
-async function startScreenSharing() {
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
-        await cyberAlert("Screen sharing is not supported by your current browser.", "NOT SUPPORTED");
-        return;
-    }
-
-    try {
-        localScreenStream = await navigator.mediaDevices.getDisplayMedia({
-            video: {
-                cursor: "always",
-                width: { max: 1920 },
-                height: { max: 1080 },
-                frameRate: { ideal: 30, max: 30 }
-            },
-            audio: true
-        });
-    } catch (err) {
-        if (err.name !== 'NotAllowedError') {
-            try {
-                localScreenStream = await navigator.mediaDevices.getDisplayMedia({
-                    video: {
-                        cursor: "always",
-                        width: { max: 1920 },
-                        height: { max: 1080 },
-                        frameRate: { ideal: 30, max: 30 }
-                    },
-                    audio: false
-                });
-            } catch (err2) {
-                if (err2.name !== 'NotAllowedError') {
-                    showToast("Screen share error: " + err2.message, "warning");
-                }
-                return;
-            }
-        } else {
-            return;
-        }
-    }
-
-    if (!localScreenStream) return;
-
-    const vTrack = localScreenStream.getVideoTracks()[0];
-    if (vTrack && 'contentHint' in vTrack) {
-        vTrack.contentHint = 'detail';
-    }
-
-    isScreenSharing = true;
-    if (vTrack) {
-        vTrack.onended = () => stopScreenSharing();
-    }
-
-    openScreenShareViewer(localScreenStream, (typeof getMyAlias === 'function' ? getMyAlias() : 'You'), (typeof peer !== 'undefined' && peer) ? peer.id : 'self', true);
-
-    if (typeof isHost !== 'undefined' && isHost) {
-        connections.filter(c => c.open && c.isAuthenticated).forEach(c => {
-            const call = peer.call(c.peer, localScreenStream, {
-                metadata: { type: 'SCREEN_SHARE', sharerName: getMyAlias(), sharerId: peer.id }
-            });
-            if (call) {
-                activeScreenCalls[c.peer] = call;
-                optimizeScreenShareCall(call);
-            }
-            try { c.send({ type: 'SCREEN_SHARE_STARTED', sharerName: getMyAlias(), sharerId: peer.id }); } catch(e) {}
-        });
-    } else if (typeof hostConnection !== 'undefined' && hostConnection && hostConnection.open) {
-        const call = peer.call(hostConnection.peer, localScreenStream, {
-            metadata: { type: 'SCREEN_SHARE', sharerName: getMyAlias(), sharerId: peer.id }
-        });
-        if (call) {
-            activeScreenCalls[hostConnection.peer] = call;
-            optimizeScreenShareCall(call);
-        }
-        try { hostConnection.send({ type: 'SCREEN_SHARE_STARTED', sharerName: getMyAlias(), sharerId: peer.id }); } catch(e) {}
-    }
-
-    showToast("🖥️ Screen sharing live across swarm!", "success");
-}
-
-function stopScreenSharing() {
-    if (localScreenStream) {
-        localScreenStream.getTracks().forEach(t => t.stop());
-        localScreenStream = null;
-    }
-    Object.values(activeScreenCalls).forEach(c => {
-        try { c.close(); } catch(e) {}
-    });
-    activeScreenCalls = {};
-    isScreenSharing = false;
-    closeScreenShareViewer();
-
-    if (typeof isHost !== 'undefined' && isHost) {
-        connections.forEach(c => {
-            if (c.open && c.isAuthenticated) {
-                safeSend(c, { type: 'SCREEN_SHARE_STOPPED' });
-            }
-        });
-    } else if (typeof hostConnection !== 'undefined' && hostConnection && hostConnection.open) {
-        safeSend(hostConnection, { type: 'SCREEN_SHARE_STOPPED' });
-    }
-
-    showToast("Screen sharing stopped.", "info");
-}
-
-function openScreenShareViewer(stream, sharerName, sharerId, isSelf = false) {
-    if (!screenshareModal || !screenshareVideo) return;
-    currentScreenSharerId = sharerId || null;
-    screenshareModal.classList.remove('hidden');
-
-    // Force muted & playsinline: Essential for 100% reliable autoplay across browsers
-    screenshareVideo.muted = true;
-    screenshareVideo.defaultMuted = true;
-    screenshareVideo.playsInline = true;
-    screenshareVideo.setAttribute('playsinline', '');
-    screenshareVideo.setAttribute('webkit-playsinline', '');
-
-    if (screenshareVideo.srcObject !== stream) {
-        screenshareVideo.srcObject = stream;
-    }
-
-    const playOverlay = document.getElementById('screenshare-play-overlay');
-
-    const tryPlay = () => {
-        if (!screenshareVideo) return;
-        const p = screenshareVideo.play();
-        if (p !== undefined) {
-            p.then(() => {
-                if (playOverlay) playOverlay.classList.add('hidden');
-            }).catch(err => {
-                console.warn("Screen share autoplay deferred:", err);
-                if (playOverlay) playOverlay.classList.remove('hidden');
-            });
-        }
-    };
-
-    tryPlay();
-    screenshareVideo.onloadedmetadata = () => tryPlay();
-    screenshareVideo.oncanplay = () => tryPlay();
-
-    if (stream) {
-        stream.getTracks().forEach(t => {
-            t.enabled = true;
-            t.onunmute = () => tryPlay();
-        });
-        stream.onaddtrack = () => tryPlay();
-    }
-
-    if (screenshareSharerBadge) {
-        screenshareSharerBadge.textContent = isSelf ? "PRESENTING (YOU)" : `LIVE // ${sharerName}`;
-    }
-    if (btnScreenshareStop) {
-        if (isSelf) btnScreenshareStop.classList.remove('hidden');
-        else btnScreenshareStop.classList.add('hidden');
-    }
-    const audioBtn = document.getElementById('btn-screenshare-audio-toggle');
-    if (audioBtn) {
-        audioBtn.classList.toggle('hidden', !!isSelf);
-        audioBtn.textContent = '🔇 UNMUTE';
-        audioBtn.style.color = '';
-    }
-}
-
-function closeScreenShareViewer(clearSharer = true) {
-    if (clearSharer) currentScreenSharerId = null;
-    if (screenshareModal) screenshareModal.classList.add('hidden');
-    if (screenshareVideo) {
-        if (document.pictureInPictureElement === screenshareVideo && document.exitPictureInPicture) {
-            document.exitPictureInPicture().catch(() => {});
-        }
-        screenshareVideo.onloadedmetadata = null;
-        screenshareVideo.oncanplay = null;
-        if (screenshareVideo.srcObject) {
-            try {
-                screenshareVideo.srcObject.onaddtrack = null;
-                screenshareVideo.srcObject.getTracks().forEach(t => { t.onunmute = null; });
-            } catch (e) {}
-        }
-        screenshareVideo.pause();
-        screenshareVideo.srcObject = null;
-    }
-    const playOverlay = document.getElementById('screenshare-play-overlay');
-    if (playOverlay) playOverlay.classList.add('hidden');
-}
-
-const btnScreenshareAudioToggle = document.getElementById('btn-screenshare-audio-toggle');
-if (btnScreenshareAudioToggle) {
-    btnScreenshareAudioToggle.addEventListener('click', (e) => {
-        e.stopPropagation();
-        if (!screenshareVideo) return;
-        screenshareVideo.muted = !screenshareVideo.muted;
-        if (screenshareVideo.muted) {
-            btnScreenshareAudioToggle.textContent = '🔇 UNMUTE';
-            btnScreenshareAudioToggle.style.color = '';
-        } else {
-            btnScreenshareAudioToggle.textContent = '🔊 AUDIO ON';
-            btnScreenshareAudioToggle.style.color = 'var(--neon-green)';
-            screenshareVideo.play().catch(() => {});
-        }
-    });
-}
-
-const screenshareVideoWrapper = document.getElementById('screenshare-video-wrapper');
-if (screenshareVideoWrapper) {
-    screenshareVideoWrapper.addEventListener('click', () => {
-        if (screenshareVideo) {
-            screenshareVideo.play().then(() => {
-                const playOverlay = document.getElementById('screenshare-play-overlay');
-                if (playOverlay) playOverlay.classList.add('hidden');
-            }).catch(() => {});
-        }
-    });
-}
-
-if (btnScreenshareHeader) btnScreenshareHeader.addEventListener('click', () => {
-    if (isScreenSharing) openScreenShareViewer(localScreenStream, "You (Presenting)", (peer && peer.id) ? peer.id : 'self', true);
-    else startScreenSharing();
-});
-if (btnScreenshareHost) btnScreenshareHost.addEventListener('click', () => {
-    if (isScreenSharing) openScreenShareViewer(localScreenStream, "You (Presenting)", (peer && peer.id) ? peer.id : 'self', true);
-    else startScreenSharing();
-});
-if (btnScreenshareClient) btnScreenshareClient.addEventListener('click', () => {
-    if (isScreenSharing) openScreenShareViewer(localScreenStream, "You (Presenting)", (peer && peer.id) ? peer.id : 'self', true);
-    else startScreenSharing();
-});
-if (btnScreenshareStop) btnScreenshareStop.addEventListener('click', stopScreenSharing);
-if (btnCloseScreenshare) btnCloseScreenshare.addEventListener('click', () => {
-    closeScreenShareViewer(!isHost || isScreenSharing);
-});
-
-if (btnScreenshareFullscreen) {
-    btnScreenshareFullscreen.addEventListener('click', () => {
-        if (!screenshareVideo) return;
-        if (screenshareVideo.requestFullscreen) screenshareVideo.requestFullscreen();
-        else if (screenshareVideo.webkitRequestFullscreen) screenshareVideo.webkitRequestFullscreen();
-    });
-}
-if (btnScreensharePip) {
-    btnScreensharePip.addEventListener('click', async () => {
-        if (!screenshareVideo) return;
-        try {
-            if (document.pictureInPictureElement) await document.exitPictureInPicture();
-            else if (screenshareVideo.requestPictureInPicture) await screenshareVideo.requestPictureInPicture();
-        } catch(e) {
-            console.log("PIP error:", e);
-        }
-    });
-}
-
-
-// --- INTERCOM LOGIC ---
-const btnIntercom = document.getElementById('btn-intercom');
-let localAudioStream = null;
-let inIntercom = false;
-let activeCalls = {};
-let intercomUsers = new Set();
-
-function playAudioStream(stream, peerId) {
-    let audio = document.getElementById(`audio-${peerId}`);
-    if (audio) {
-        audio.srcObject = stream;
-        audio.play().catch(e => console.log('Intercom audio autoplay prevented:', e));
-        return;
-    }
-    audio = document.createElement('audio');
-    audio.srcObject = stream;
-    audio.autoplay = true;
-    audio.id = `audio-${peerId}`;
-    document.body.appendChild(audio);
-    audio.play().catch(e => console.log('Intercom audio autoplay prevented:', e));
-}
-
-function cleanupAudio(peerId) {
-    const audio = document.getElementById(`audio-${peerId}`);
-    if (audio) {
-        try {
-            audio.pause();
-            audio.srcObject = null;
-        } catch(e) {}
-        audio.remove();
-    }
-    if (activeCalls[peerId]) {
-        activeCalls[peerId].close();
-        delete activeCalls[peerId];
-    }
-}
-
-let intercomBusy = false;
-if (btnIntercom) {
-    btnIntercom.addEventListener('click', async () => {
-        if (intercomBusy) return;
-        intercomBusy = true;
-        try {
-            if (!inIntercom) {
-                try {
-                    localAudioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-                    inIntercom = true;
-                    btnIntercom.style.color = 'var(--neon-green)';
-                    btnIntercom.style.borderColor = 'var(--neon-green)';
-
-                    if (isHost) {
-                        intercomUsers.add(peer.id);
-                        intercomUsers.forEach(id => {
-                            if (id !== peer.id && inIntercom) {
-                                const call = peer.call(id, localAudioStream, { metadata: { type: 'INTERCOM' } });
-                                call.on('stream', (remoteStream) => playAudioStream(remoteStream, id));
-                                call.on('close', () => cleanupAudio(id));
-                                activeCalls[id] = call;
-                            }
-                        });
-                    } else if (hostConnection && hostConnection.open) {
-                        hostConnection.send({ type: 'INTERCOM_JOIN', peerId: peer.id });
-                    }
-                } catch(e) {
-                    await cyberAlert("Microphone access denied or not available.", "AUDIO PERMISSION ERROR", true);
-                }
-            } else {
-                inIntercom = false;
-                btnIntercom.style.color = '';
-                btnIntercom.style.borderColor = '';
-                if (localAudioStream) {
-                    localAudioStream.getTracks().forEach(t => t.stop());
-                    localAudioStream = null;
-                }
-                Object.keys(activeCalls).forEach(id => cleanupAudio(id));
-                if (isHost) {
-                    intercomUsers.delete(peer.id);
-                } else if (hostConnection && hostConnection.open) {
-                    hostConnection.send({ type: 'INTERCOM_LEAVE', peerId: peer.id });
-                }
-            }
-        } finally {
-            intercomBusy = false;
-        }
-    });
-}
-
-const btnInfo = document.getElementById('btn-info');
-const infoModal = document.getElementById('info-modal');
-const btnCloseInfo = document.getElementById('btn-close-info');
-
-if (btnInfo) {
-    btnInfo.addEventListener('click', () => {
-        infoModal.classList.remove('hidden');
-    });
-}
-if (btnCloseInfo) {
-    btnCloseInfo.addEventListener('click', () => {
-        infoModal.classList.add('hidden');
-    });
-}
-
-// --- PROOF OF PRIVACY & CONNECTION INSPECTOR ---
-const privacyModal = document.getElementById('privacy-modal');
-const btnPrivacyInspector = document.getElementById('btn-privacy-inspector');
-const btnOpenPrivacyInspector = document.getElementById('btn-open-privacy-inspector');
-const btnClientPrivacyInspector = document.getElementById('btn-client-privacy-inspector');
-const btnClosePrivacy = document.getElementById('btn-close-privacy');
-const btnCopySafetyHash = document.getElementById('btn-copy-safety-hash');
-
-let privacyPollTimer = null;
-
-function formatByteCount(bytes) {
-    if (!bytes || bytes <= 0) return '0.00 B';
-    const k = 1024;
-    const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return (bytes / Math.pow(k, i)).toFixed(2) + ' ' + sizes[i];
-}
-
-async function generateSafetyFingerprint(pairKey) {
-    const emojis = [
-        "🛡️", "⚡", "🛰️", "💎", "🚀", "🔑", "🌊", "🪐",
-        "🎯", "🛸", "🧩", "🦅", "🦊", "🔥", "🔮", "💡",
-        "⚓", "🎲", "👑", "🌟", "⚙️", "🧭", "🏹", "🔔",
-        "🧪", "🧬", "🌿", "🦋", "🐬", "🐅", "🌋", "🏖️",
-        "🌠", "🌈", "☀️", "🌙", "🌍", "🍁", "🍄", "🥑",
-        "🍎", "🍉", "🍒", "🍇", "🍓", "🥥", "🍋", "🎸",
-        "🥁", "🎺", "🎻", "🏆", "🥇", "🎳", "🛹", "🎨",
-        "🏎️", "🚁", "🗽", "⛺", "🏔️", "🏝️", "🦾", "👾"
-    ];
-
-    try {
-        if (window.crypto && crypto.subtle) {
-            const encoder = new TextEncoder();
-            const data = encoder.encode(pairKey);
-            const hashBuffer = await crypto.subtle.digest('SHA-256', data);
-            const hashArray = Array.from(new Uint8Array(hashBuffer));
-            const e1 = emojis[hashArray[0] % emojis.length];
-            const e2 = emojis[hashArray[4] % emojis.length];
-            const e3 = emojis[hashArray[8] % emojis.length];
-            const e4 = emojis[hashArray[12] % emojis.length];
-            // 128-bit verification hash; the previous 4-byte version was too
-            // small to support the "match means no MITM" claim.
-            const hex = '#' + hashArray.slice(0, 16).map(b => b.toString(16).padStart(2, '0')).join('').toUpperCase().match(/.{1,4}/g).join('-');
-            return { emojiString: `${e1} ${e2} ${e3} ${e4}`, hexString: hex };
-        }
-    } catch (e) {
-        console.warn("SubtleCrypto safety fingerprint fallback:", e);
-    }
-
-    // Lightweight deterministic fallback if subtleCrypto is unavailable
-    let hash = 0;
-    for (let i = 0; i < pairKey.length; i++) {
-        hash = ((hash << 5) - hash) + pairKey.charCodeAt(i);
-        hash |= 0;
-    }
-    const uHash = hash >>> 0;
-    const e1 = emojis[uHash % emojis.length];
-    const e2 = emojis[(uHash >>> 4) % emojis.length];
-    const e3 = emojis[(uHash >>> 8) % emojis.length];
-    const e4 = emojis[(uHash >>> 12) % emojis.length];
-    const hex = '#' + uHash.toString(16).padStart(8, '0').toUpperCase().match(/.{1,4}/g).join('-');
-    return { emojiString: `${e1} ${e2} ${e3} ${e4}`, hexString: hex };
-}
-
-async function updatePrivacyInspector() {
-    const elMeshStatus = document.getElementById('privacy-mesh-status');
-    const elIceType = document.getElementById('privacy-ice-type');
-    const elTurnStatus = document.getElementById('privacy-turn-status');
-    const elP2pTraffic = document.getElementById('privacy-p2p-traffic');
-    const elServerTraffic = document.getElementById('privacy-server-traffic');
-    const elEmoji = document.getElementById('privacy-emoji-fingerprint');
-    const elHex = document.getElementById('privacy-hex-fingerprint');
-    const elRawStats = document.getElementById('privacy-raw-stats');
-    const elLiveBanner = document.getElementById('privacy-live-banner');
-
-    let activeConns = [];
-    if (typeof isHost !== 'undefined' && isHost) {
-        if (typeof connections !== 'undefined' && Array.isArray(connections)) {
-            activeConns = connections.filter(c => c && c.open && c.isAuthenticated);
-        }
-    } else if (typeof hostConnection !== 'undefined' && hostConnection && hostConnection.open) {
-        activeConns = [hostConnection];
-    }
-
-    if (typeof swarmConnections !== 'undefined' && Array.isArray(swarmConnections)) {
-        swarmConnections.filter(c => c && c.open && c._swarmAuthorized).forEach(c => {
-            if (!activeConns.some(existing => existing.peer === c.peer)) activeConns.push(c);
-        });
-    }
-
-    const isConnected = activeConns.length > 0;
-
-    if (isConnected) {
-        if (elMeshStatus) elMeshStatus.textContent = `DIRECT P2P ENCRYPTED MESH ACTIVE (${activeConns.length} PEER${activeConns.length > 1 ? 'S' : ''})`;
-        if (elLiveBanner) {
-            elLiveBanner.style.borderColor = 'var(--neon-green)';
-            elLiveBanner.style.background = 'rgba(57, 255, 20, 0.08)';
-        }
-    } else {
-        if (elMeshStatus) elMeshStatus.textContent = `STANDBY // AWAITING P2P CONNECTION`;
-        if (elLiveBanner) {
-            elLiveBanner.style.borderColor = 'rgba(255, 255, 255, 0.2)';
-            elLiveBanner.style.background = 'rgba(255, 255, 255, 0.03)';
-        }
-    }
-
-    let totalBytesSent = 0;
-    let totalBytesRecv = 0;
-    let iceTypesFound = new Set();
-    let turnRelayDetected = false;
-    let rttMs = null;
-    let rawDebugLines = [];
-
-    for (const conn of activeConns) {
-        const pc = conn.peerConnection || (conn._peer && conn._peer._pc);
-        if (pc && typeof pc.getStats === 'function') {
-            try {
-                const stats = await pc.getStats();
-                let pairFoundForConn = false;
-                let dcBytesSent = 0;
-                let dcBytesRecv = 0;
-                stats.forEach(report => {
-                    if (report.type === 'candidate-pair' && (report.state === 'succeeded' || report.nominated || report.selected)) {
-                        pairFoundForConn = true;
-                        if (typeof report.bytesSent === 'number') totalBytesSent += report.bytesSent;
-                        if (typeof report.bytesReceived === 'number') totalBytesRecv += report.bytesReceived;
-                        if (typeof report.currentRoundTripTime === 'number') {
-                            rttMs = Math.round(report.currentRoundTripTime * 1000);
-                        }
-
-                        const localCand = stats.get(report.localCandidateId);
-                        const remoteCand = stats.get(report.remoteCandidateId);
-                        if (localCand) {
-                            if (localCand.candidateType) iceTypesFound.add(localCand.candidateType);
-                            if (localCand.candidateType === 'relay') turnRelayDetected = true;
-                        }
-                        if (remoteCand) {
-                            if (remoteCand.candidateType) iceTypesFound.add(remoteCand.candidateType);
-                            if (remoteCand.candidateType === 'relay') turnRelayDetected = true;
-                        }
-                        const pId = conn.peer ? conn.peer.substring(0, 8) : 'Unknown';
-                        rawDebugLines.push(`[Peer ${pId}...] Pair State: ${report.state || 'active'} | RTT: ${rttMs !== null ? rttMs + 'ms' : 'N/A'}`);
-                        if (localCand) rawDebugLines.push(`  Local: ${localCand.candidateType || 'direct'} (${localCand.protocol || 'udp'} / ${localCand.address || 'LAN'}:${localCand.port || ''})`);
-                        if (remoteCand) rawDebugLines.push(`  Remote: ${remoteCand.candidateType || 'direct'} (${remoteCand.protocol || 'udp'} / ${remoteCand.address || 'LAN'}:${remoteCand.port || ''})`);
-                    } else if (report.type === 'data-channel') {
-                        if (typeof report.bytesSent === 'number') dcBytesSent += report.bytesSent;
-                        if (typeof report.bytesReceived === 'number') dcBytesRecv += report.bytesReceived;
-                    }
-                });
-                if (!pairFoundForConn) {
-                    totalBytesSent += dcBytesSent;
-                    totalBytesRecv += dcBytesRecv;
-                }
-            } catch (err) {
-                rawDebugLines.push(`Error reading getStats: ${err.message}`);
-            }
-        }
-    }
-
-    if (elIceType) {
-        if (!isConnected) {
-            elIceType.textContent = 'Direct P2P Ready (STUN)';
-            elIceType.style.color = 'var(--text-muted)';
-        } else if (iceTypesFound.size > 0) {
-            const types = Array.from(iceTypesFound).join(' / ');
-            const isDirect = !iceTypesFound.has('relay');
-            elIceType.textContent = isDirect ? `Direct P2P (${types})` : `Relayed (${types})`;
-            elIceType.style.color = isDirect ? 'var(--neon-green)' : 'var(--neon-yellow)';
-        } else {
-            elIceType.textContent = 'Direct P2P (host / srflx)';
-            elIceType.style.color = 'var(--neon-green)';
-        }
-    }
-
-    if (elTurnStatus) {
-        if (!isConnected) {
-            elTurnStatus.textContent = 'NO (Disabled by Design)';
-            elTurnStatus.style.color = 'var(--neon-green)';
-        } else if (turnRelayDetected) {
-            elTurnStatus.textContent = 'YES (Relay Fallback Active)';
-            elTurnStatus.style.color = 'var(--neon-red)';
-        } else {
-            elTurnStatus.textContent = 'NO (0 Relays Active)';
-            elTurnStatus.style.color = 'var(--neon-green)';
-        }
-    }
-
-    if (elP2pTraffic) {
-        const total = totalBytesSent + totalBytesRecv;
-        elP2pTraffic.textContent = `${formatByteCount(total)} Transferred`;
-    }
-
-    if (elServerTraffic) {
-        elServerTraffic.textContent = '0 BYTES (VERIFIED)';
-    }
-
-    // Key-derived per-peer safety fingerprint. The phrase is a hash of both
-    // peers' raw ECDH public keys, so public peer IDs cannot be substituted.
-    const fingerprintPeers = new Map();
-    activeConns.forEach(c => {
-        if (!c || !c.peer) return;
-        const alias = (c.profile && c.profile.name) || (hostConnection && c.peer === hostConnection.peer ? 'HOST' : c.peer.slice(-8));
-        fingerprintPeers.set(c.peer, alias);
-    });
-    if (typeof swarmConnections !== 'undefined' && Array.isArray(swarmConnections)) {
-        swarmConnections.filter(c => c && c.open).forEach(c => {
-            if (c.peer && !fingerprintPeers.has(c.peer)) fingerprintPeers.set(c.peer, c.peer.slice(-8));
-        });
-    }
-    const fpSelect = document.getElementById('privacy-fingerprint-peer');
-    if (fpSelect) {
-        const sig = Array.from(fingerprintPeers.entries()).map(([id, name]) => `${id}:${name}`).join('|');
-        if (fpSelect.dataset.sig !== sig) {
-            fpSelect.dataset.sig = sig;
-            const previous = fpSelect.value;
-            fpSelect.innerHTML = fingerprintPeers.size
-                ? Array.from(fingerprintPeers.entries()).map(([id, name]) => `<option value="${escapeHtml(id)}">${escapeHtml(name)} (${escapeHtml(id.slice(-6))})</option>`).join('')
-                : '<option value="">NO PEER CONNECTED</option>';
-            if (fingerprintPeers.has(previous)) fpSelect.value = previous;
-        }
-        fpSelect.disabled = fingerprintPeers.size === 0;
-    }
-    const selectedFingerprintPeer = (fpSelect && fingerprintPeers.has(fpSelect.value))
-        ? fpSelect.value
-        : (fingerprintPeers.size ? fingerprintPeers.keys().next().value : null);
-    const fp = selectedFingerprintPeer ? await computePeerSafetyFingerprint(selectedFingerprintPeer) : null;
-    if (elEmoji) elEmoji.textContent = fp ? fp.emojiString : '⏳ ⏳ ⏳ ⏳';
-    if (elHex) elHex.textContent = fp ? fp.hexString : 'KEY PENDING';
-
-    if (elRawStats) {
-        if (!isConnected) {
-            const netSnap = (window.LocalCastNetwork && typeof window.LocalCastNetwork.getLastSnapshot === 'function')
-                ? window.LocalCastNetwork.getLastSnapshot()
-                : { directOnly: false, turnConfiguredCount: 0 };
-            const turnLine = netSnap.directOnly
-                ? 'Disabled (Direct-Only Privacy Mode enabled)'
-                : (netSnap.turnConfiguredCount > 0 ? `${netSnap.turnConfiguredCount} optional fallback relay(s) configured (direct P2P preferred)` : 'None configured (Direct STUN P2P only)');
-            elRawStats.textContent = `P2P Socket Engine: WebRTC DataChannel (SCTP/DTLS + ECDH P-256 / AES-GCM)\nICE Configuration: Google STUN servers (direct P2P preferred)\nTURN Relay Servers: ${turnLine}\nStatus: Ready for peer connection. Connect to or host a session to inspect live hardware socket metrics.`;
-        } else {
-            const rawHeader = `[WEBRTC CONNECTION AUDIT]\nConnections: ${activeConns.length} active\nTotal Direct Payload: ${formatByteCount(totalBytesSent + totalBytesRecv)} (Sent: ${formatByteCount(totalBytesSent)}, Recv: ${formatByteCount(totalBytesRecv)})\nTURN Relay Detected: ${turnRelayDetected ? 'YES' : 'NO'}\nExternal Cloud Buffer: 0 Bytes\n\n[CANDIDATE PAIRS]\n`;
-            elRawStats.textContent = rawHeader + (rawDebugLines.length > 0 ? rawDebugLines.join('\n') : 'Direct candidate socket negotiation established.');
-        }
-    }
-}
-
-function openPrivacyInspector() {
-    if (!privacyModal) return;
-    privacyModal.classList.remove('hidden');
-    updatePrivacyInspector();
-    if (privacyPollTimer) clearInterval(privacyPollTimer);
-    privacyPollTimer = setInterval(updatePrivacyInspector, 1000);
-}
-
-function closePrivacyInspector() {
-    if (!privacyModal) return;
-    privacyModal.classList.add('hidden');
-    if (privacyPollTimer) {
-        clearInterval(privacyPollTimer);
-        privacyPollTimer = null;
-    }
-}
-
-if (btnPrivacyInspector) {
-    btnPrivacyInspector.addEventListener('click', openPrivacyInspector);
-}
-if (btnOpenPrivacyInspector) {
-    btnOpenPrivacyInspector.addEventListener('click', openPrivacyInspector);
-}
-if (btnClientPrivacyInspector) {
-    btnClientPrivacyInspector.addEventListener('click', openPrivacyInspector);
-}
-if (btnClosePrivacy) {
-    btnClosePrivacy.addEventListener('click', closePrivacyInspector);
-}
-if (privacyModal) {
-    privacyModal.addEventListener('click', (e) => {
-        if (e.target === privacyModal) closePrivacyInspector();
-    });
-}
-const privacyFpSelectEl = document.getElementById('privacy-fingerprint-peer');
-if (privacyFpSelectEl) {
-    privacyFpSelectEl.addEventListener('change', () => updatePrivacyInspector());
-}
-if (btnCopySafetyHash) {
-    btnCopySafetyHash.addEventListener('click', async () => {
-        const elEmoji = document.getElementById('privacy-emoji-fingerprint');
-        const elHex = document.getElementById('privacy-hex-fingerprint');
-        const select = document.getElementById('privacy-fingerprint-peer');
-        const peerId = select ? select.value : '';
-        if (!peerId) {
-            showToast('No peer connected yet.', 'error');
-            return;
-        }
-        const fp = await computePeerSafetyFingerprint(peerId);
-        const emojiStr = fp ? fp.emojiString : (elEmoji ? elEmoji.textContent.trim() : '');
-        const hexStr = fp ? fp.hexString : (elHex ? elHex.textContent.trim() : '');
-        if (elEmoji && fp) elEmoji.textContent = emojiStr;
-        if (elHex && fp) elHex.textContent = hexStr;
-        const peerLabel = (select && select.selectedOptions && select.selectedOptions[0]) ? select.selectedOptions[0].textContent.trim() : peerId;
-        const text = `Safety fingerprint for ${peerLabel} [${peerId}]:\n${emojiStr} (${hexStr})`;
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(text).then(() => {
-                showToast("Safety fingerprint copied to clipboard!", "success");
-            }).catch(() => {
-                showToast(`Fingerprint: ${text}`);
-            });
-        } else {
-            showToast(`Fingerprint: ${text}`);
-        }
-    });
-}
-
-// --- THEMING ENGINE ---
-const themes = {
-    cyberpunk: {
-        '--bg-dark': '#080D16',
-        '--bg-secondary': '#0E1624',
-        '--bg-card': 'rgba(19, 30, 47, 0.88)',
-        '--bg-card-hover': 'rgba(25, 39, 61, 0.95)',
-        '--bg-surface': 'rgba(14, 22, 36, 0.8)',
-        '--border-card': 'rgba(0, 217, 255, 0.18)',
-        '--border-color': 'rgba(156, 175, 197, 0.14)',
-        '--text-main': '#F1F5F9',
-        '--text-muted': '#9CAFC5',
-        '--neon-blue': '#00D9FF',
-        '--neon-green': '#35E69B',
-        '--neon-purple': '#A78BFA',
-        '--neon-yellow': '#FFB454',
-        '--neon-red': '#FF6178',
-        '--border-glow': 'rgba(0, 217, 255, 0.22)'
-    },
-    light: {
-        '--bg-dark': '#F4F7FB',
-        '--bg-secondary': '#E9EFF7',
-        '--bg-card': 'rgba(255, 255, 255, 0.94)',
-        '--bg-card-hover': 'rgba(241, 245, 249, 0.98)',
-        '--bg-surface': 'rgba(248, 250, 252, 0.96)',
-        '--border-card': 'rgba(2, 132, 199, 0.2)',
-        '--border-color': 'rgba(15, 23, 42, 0.12)',
-        '--text-main': '#0F172A',
-        '--text-muted': '#475569',
-        '--neon-blue': '#0284C7',
-        '--neon-green': '#059669',
-        '--neon-purple': '#7C3AED',
-        '--neon-yellow': '#D97706',
-        '--neon-red': '#DC2626',
-        '--border-glow': 'rgba(2, 132, 199, 0.18)'
-    },
-    synthwave: {
-        '--bg-dark': '#07090e',
-        '--bg-secondary': '#0E1624',
-        '--bg-card': 'rgba(15, 23, 42, 0.72)',
-        '--bg-card-hover': 'rgba(30, 41, 59, 0.85)',
-        '--bg-surface': 'rgba(10, 13, 22, 0.6)',
-        '--border-card': 'rgba(57, 255, 20, 0.16)',
-        '--border-color': 'rgba(255, 255, 255, 0.08)',
-        '--text-main': '#f8fafc',
-        '--text-muted': '#94a3b8',
-        '--neon-blue': '#00f0ff',
-        '--neon-green': '#39ff14',
-        '--neon-purple': '#b026ff',
-        '--neon-yellow': '#fcee0a',
-        '--neon-red': '#ff0055',
-        '--border-glow': 'rgba(0, 240, 255, 0.2)'
-    },
-    matrix: {
-        '--bg-dark': '#000000',
-        '--bg-secondary': '#001000',
-        '--bg-card': 'rgba(0, 17, 0, 0.78)',
-        '--bg-card-hover': 'rgba(0, 34, 0, 0.88)',
-        '--bg-surface': 'rgba(0, 14, 0, 0.7)',
-        '--border-card': 'rgba(57, 255, 20, 0.25)',
-        '--border-color': 'rgba(57, 255, 20, 0.16)',
-        '--text-main': '#39ff14',
-        '--text-muted': '#1b8a06',
-        '--neon-blue': '#39ff14',
-        '--neon-green': '#39ff14',
-        '--neon-purple': '#39ff14',
-        '--neon-yellow': '#a3ff12',
-        '--neon-red': '#ff0055',
-        '--border-glow': 'rgba(57, 255, 20, 0.2)'
-    },
-    nightcity: {
-        '--bg-dark': '#0f0f1a',
-        '--bg-secondary': '#181024',
-        '--bg-card': 'rgba(26, 11, 28, 0.78)',
-        '--bg-card-hover': 'rgba(42, 17, 44, 0.88)',
-        '--bg-surface': 'rgba(20, 9, 24, 0.7)',
-        '--border-card': 'rgba(252, 226, 5, 0.22)',
-        '--border-color': 'rgba(255, 255, 255, 0.1)',
-        '--text-main': '#e2e8f0',
-        '--text-muted': '#94a3b8',
-        '--neon-blue': '#fce205',
-        '--neon-green': '#00f0ff',
-        '--neon-purple': '#c084fc',
-        '--neon-yellow': '#fce205',
-        '--neon-red': '#ff00ff',
-        '--border-glow': 'rgba(255, 0, 255, 0.2)'
-    },
-    bloodmoon: {
-        '--bg-dark': '#050000',
-        '--bg-secondary': '#140000',
-        '--bg-card': 'rgba(26, 0, 0, 0.78)',
-        '--bg-card-hover': 'rgba(51, 0, 0, 0.88)',
-        '--bg-surface': 'rgba(20, 0, 0, 0.7)',
-        '--border-card': 'rgba(255, 0, 60, 0.25)',
-        '--border-color': 'rgba(255, 0, 60, 0.16)',
-        '--text-main': '#ffcccc',
-        '--text-muted': '#cc6666',
-        '--neon-blue': '#ff003c',
-        '--neon-green': '#ff003c',
-        '--neon-purple': '#ff5c8a',
-        '--neon-yellow': '#ff9e00',
-        '--neon-red': '#ff003c',
-        '--border-glow': 'rgba(255, 0, 60, 0.2)'
-    }
-};
-
-function applyTheme(themeName) {
-    const theme = themes[themeName] || themes.cyberpunk;
-    const resolved = themes[themeName] ? themeName : 'cyberpunk';
-    for (const [key, value] of Object.entries(theme)) {
-        document.documentElement.style.setProperty(key, value);
-    }
-    document.body.classList.toggle('theme-light', resolved === 'light');
-    localStorage.setItem('localcast_theme', resolved);
-}
-
-const savedTheme = localStorage.getItem('localcast_theme') || 'cyberpunk';
-applyTheme(savedTheme);
-
-const btnThemeToggle = document.getElementById('btn-theme-toggle');
-const themeModal = document.getElementById('theme-modal');
-const btnCloseTheme = document.getElementById('btn-close-theme');
-
-if (btnThemeToggle) {
-    btnThemeToggle.addEventListener('click', () => {
-        themeModal.classList.remove('hidden');
-    });
-}
-if (btnCloseTheme) {
-    btnCloseTheme.addEventListener('click', () => {
-        themeModal.classList.add('hidden');
-    });
-}
-document.querySelectorAll('.theme-btn').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-        applyTheme(e.target.dataset.theme);
-        themeModal.classList.add('hidden');
-    });
-});
-
-const backgrounds = {
-    'default': 'linear-gradient(0deg, transparent 24%, var(--border-glow) 25%, var(--border-glow) 26%, transparent 27%, transparent 74%, var(--border-glow) 75%, var(--border-glow) 76%, transparent 77%, transparent), linear-gradient(90deg, transparent 24%, var(--border-glow) 25%, var(--border-glow) 26%, transparent 27%, transparent 74%, var(--border-glow) 75%, var(--border-glow) 76%, transparent 77%, transparent)',
-    'circuit': 'repeating-linear-gradient(45deg, var(--border-glow) 0, var(--border-glow) 1px, transparent 1px, transparent 20px), repeating-linear-gradient(-45deg, var(--border-glow) 0, var(--border-glow) 1px, transparent 1px, transparent 20px)',
-    'dots': 'radial-gradient(var(--border-glow) 1px, transparent 1px)',
-    'none': 'none'
-};
-
-function applyBackground(bgName) {
-    const bg = backgrounds[bgName];
-    if (bg !== undefined) {
-        if (bgName === 'dots') {
-            document.body.style.backgroundImage = bg;
-            document.body.style.backgroundSize = '20px 20px';
-        } else if (bgName === 'default') {
-            document.body.style.backgroundImage = bg;
-            document.body.style.backgroundSize = '50px 50px, 50px 50px';
-        } else {
-            document.body.style.backgroundImage = bg;
-            document.body.style.backgroundSize = 'auto';
-        }
-        localStorage.setItem('localcast_bg', bgName);
-    }
-}
-
-const savedBg = localStorage.getItem('localcast_bg') || 'default';
-applyBackground(savedBg);
-
-document.querySelectorAll('.bg-btn').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-        applyBackground(e.target.dataset.bg);
-        themeModal.classList.add('hidden');
-    });
-});
 
 
 if (ctxMagicLink) {
@@ -13990,8 +10093,6 @@ if (btnCallMute) {
         showToast(isCallMuted ? 'Microphone muted.' : 'Microphone unmuted.');
     });
 }
-
-
 
 
 setInterval(() => {
@@ -14327,117 +10428,6 @@ if (radarCanvas) {
 drawRadar();
 
 
-// --- NETWORK BACKGROUND ANIMATION ---
-function initNetworkBackground() {
-    const canvas = document.getElementById('network-bg');
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    
-    let particles = [];
-    const numParticles = Math.min(Math.floor(window.innerWidth / 15), 100);
-    const maxDistance = 150;
-    
-    let mouse = { x: -1000, y: -1000 };
-    
-    // Track mouse safely
-    window.addEventListener('mousemove', (e) => {
-        mouse.x = e.clientX;
-        mouse.y = e.clientY;
-    });
-    
-    window.addEventListener('mouseout', () => {
-        mouse.x = -1000;
-        mouse.y = -1000;
-    });
-
-    function resize() {
-        canvas.width = window.innerWidth;
-        canvas.height = window.innerHeight;
-    }
-    
-    window.addEventListener('resize', resize);
-    resize();
-
-    class Particle {
-        constructor() {
-            this.x = Math.random() * canvas.width;
-            this.y = Math.random() * canvas.height;
-            this.vx = (Math.random() - 0.5) * 1.5;
-            this.vy = (Math.random() - 0.5) * 1.5;
-            this.radius = Math.random() * 2 + 1;
-            // Neon colors: purple, cyan, blue
-            const colors = ['rgba(0, 240, 255, 0.8)', 'rgba(168, 85, 247, 0.8)', 'rgba(59, 130, 246, 0.8)'];
-            this.color = colors[Math.floor(Math.random() * colors.length)];
-        }
-
-        update() {
-            this.x += this.vx;
-            this.y += this.vy;
-
-            // Bounce off edges
-            if (this.x < 0) { this.x = 0; this.vx *= -1; }
-            else if (this.x > canvas.width) { this.x = canvas.width; this.vx *= -1; }
-            if (this.y < 0) { this.y = 0; this.vy *= -1; }
-            else if (this.y > canvas.height) { this.y = canvas.height; this.vy *= -1; }
-
-            // Mouse repulsion
-            const dx = mouse.x - this.x;
-            const dy = mouse.y - this.y;
-            const distance = Math.sqrt(dx * dx + dy * dy);
-            
-            if (distance < 100) {
-                const forceDirectionX = dx / distance;
-                const forceDirectionY = dy / distance;
-                const force = (100 - distance) / 100;
-                
-                this.x -= forceDirectionX * force * 2;
-                this.y -= forceDirectionY * force * 2;
-            }
-        }
-
-        draw() {
-            ctx.beginPath();
-            ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
-            ctx.fillStyle = this.color;
-            ctx.fill();
-        }
-    }
-
-    for (let i = 0; i < numParticles; i++) {
-        particles.push(new Particle());
-    }
-
-    function animate() {
-        requestAnimationFrame(animate);
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-        for (let i = 0; i < particles.length; i++) {
-            particles[i].update();
-            particles[i].draw();
-
-            for (let j = i; j < particles.length; j++) {
-                const dx = particles[i].x - particles[j].x;
-                const dy = particles[i].y - particles[j].y;
-                const distance = Math.sqrt(dx * dx + dy * dy);
-
-                if (distance < maxDistance) {
-                    ctx.beginPath();
-                    ctx.strokeStyle = `rgba(0, 240, 255, ${1 - distance / maxDistance})`;
-                    ctx.lineWidth = 1;
-                    ctx.moveTo(particles[i].x, particles[i].y);
-                    ctx.lineTo(particles[j].x, particles[j].y);
-                    ctx.stroke();
-                }
-            }
-        }
-    }
-
-    animate();
-}
-
-// Initialize on load
-initNetworkBackground();
-
 // --- RESTORED WHISPER & CALL LOGIC ---
 function appendWhisper(name, text, color) {
     if (!whisperMessages) return;
@@ -14550,1053 +10540,6 @@ if (whisperForm) {
     });
 }
 
-// --- HACKER CLI TERMINAL ---
-const cliTerminal = document.getElementById('cli-terminal');
-const cliInput = document.getElementById('cli-input');
-const cliOutput = document.getElementById('cli-output');
-const btnCloseCli = document.getElementById('btn-close-cli');
-let cliCurrentDirId = 'root';
-
-function printCli(text, color = '#39ff14') {
-    if (!cliOutput) return;
-    const span = document.createElement('span');
-    span.style.color = color;
-    span.innerText = text;
-    cliOutput.appendChild(span);
-    cliOutput.scrollTop = cliOutput.scrollHeight;
-}
-
-if (cliTerminal) {
-    document.addEventListener('keydown', (e) => {
-        if (e.key === '~' || e.key === '`') {
-            const activeEl = document.activeElement;
-            const tag = activeEl ? activeEl.tagName : '';
-            if (activeEl && (tag === 'INPUT' || tag === 'TEXTAREA' || activeEl.isContentEditable) && activeEl !== cliInput) {
-                return;
-            }
-            e.preventDefault();
-            if (cliTerminal.classList.contains('hidden')) {
-                cliTerminal.classList.remove('hidden');
-                cliTerminal.style.display = 'flex';
-                cliInput.focus();
-                if (cliOutput.innerHTML === '') {
-                    printCli('LOCAL-CAST // TERMINAL INITIALIZED', 'var(--neon-blue)');
-                    printCli('Type "help" for a list of commands.', 'var(--text-muted)');
-                }
-            } else {
-                cliTerminal.classList.add('hidden');
-                cliTerminal.style.display = 'none';
-            }
-        }
-    });
-
-    if (btnCloseCli) {
-        btnCloseCli.addEventListener('click', () => {
-            cliTerminal.classList.add('hidden');
-            cliTerminal.style.display = 'none';
-        });
-    }
-
-    if (cliInput) {
-        cliInput.addEventListener('keydown', (e) => {
-            if (e.key === 'Enter') {
-                const val = cliInput.value.trim();
-                if (!val) return;
-                cliInput.value = '';
-                printCli('> ' + val, '#fff');
-                
-                const args = val.split(' ');
-                const cmd = args[0].toLowerCase();
-                
-                try {
-                    if (cmd === 'help') {
-                        printCli('LOCAL-CAST TERMINAL COMMANDS:', 'var(--neon-blue)');
-                        printCli('  ls           - List contents of current directory');
-                        printCli('  cd <id>      - Change directory (or "cd .." to go up)');
-                        printCli('  mkdir <name> - Create a new folder (Host only)');
-                        printCli('  rm <id>      - Delete a file/folder (Host only)');
-                        printCli('  run <name>   - Execute a QuickPad or VFS script (.js / .py)');
-                        printCli('  js <code>    - Execute inline JavaScript in Web Worker sandbox');
-                        printCli('  py <code>    - Execute inline Python 3 in Pyodide WASM sandbox');
-                        printCli('  board        - Open P2P Collaborative CyberBoard (Kanban & Table)');
-                        printCli('  swarm        - Display P2P Swarm Torrenting bitfield & cache stats');
-                        printCli('  peers        - List connected peers');
-                        printCli('  kick <id>    - Kick a connected peer (Host only)');
-                        printCli('  whoami       - Print user identity & peer ID');
-                        printCli('  clear        - Clear terminal output');
-                    } else if (cmd === 'clear') {
-                        cliOutput.innerHTML = '';
-                    } else if (cmd === 'peers') {
-                        if (isHost) {
-                            if (!connections.length) {
-                                printCli('No connected peers.', 'var(--text-muted)');
-                            } else {
-                                printCli('CONNECTED PEERS (' + connections.length + '):', 'var(--neon-blue)');
-                                connections.forEach(c => {
-                                    const alias = (c.profile && c.profile.name) ? c.profile.name : 'Guest';
-                                    printCli('  ' + c.peer + ' [' + alias + ']', 'var(--neon-green)');
-                                });
-                            }
-                        } else {
-                            printCli('Host: ' + (hostConnection ? hostConnection.peer : 'Disconnected'), 'var(--neon-blue)');
-                        }
-                    } else if (cmd === 'kick') {
-                        if (!isHost) {
-                            printCli('Error: Only Host can kick peers.', 'var(--neon-red)');
-                        } else {
-                            const target = args[1];
-                            if (!target) {
-                                printCli('Usage: kick <peerId>', 'var(--text-muted)');
-                            } else {
-                                const conn = connections.find(c => c.peer === target || c.peer.startsWith(target));
-                                if (conn) {
-                                    try { conn.send({ type: 'KICK' }); } catch(e) {}
-                                    try { conn.close(); } catch(e) {}
-                                    printCli('Kicked peer: ' + conn.peer, 'var(--neon-green)');
-                                } else {
-                                    printCli('Peer not found: ' + target, 'var(--neon-red)');
-                                }
-                            }
-                        }
-                    } else if (cmd === 'whoami') {
-                        printCli('ALIAS: ' + (typeof profile !== 'undefined' && profile.name ? profile.name : (typeof guestAlias !== 'undefined' ? guestAlias : 'HOST')), 'var(--neon-purple)');
-                        printCli('ID: ' + (peer ? peer.id : 'N/A'), 'var(--neon-purple)');
-                    } else if (cmd === 'ls') {
-                        const findVfsNode = (id) => isHost ? vfs.findNode(id) : (id === 'root' ? clientVFS : findClientNode(clientVFS, id));
-                        const currentDir = findVfsNode(cliCurrentDirId);
-                        const children = (currentDir && currentDir.children) ? currentDir.children : [];
-                        if (children.length === 0) {
-                            printCli('  (empty directory)', 'var(--text-muted)');
-                        } else {
-                            children.forEach(c => {
-                                const icon = c.type === 'folder' ? '[DIR]' : '     ';
-                                printCli('  ' + icon + ' ' + c.id.substring(0,6) + '... | ' + c.name);
-                            });
-                        }
-                    } else if (cmd === 'mkdir') {
-                        if (!isHost) {
-                            printCli('Error: Only Host can use mkdir in CLI currently.', 'var(--neon-red)');
-                        } else {
-                            const name = args.slice(1).join(' ') || 'New Folder';
-                            const currentDir = vfs.findNode(cliCurrentDirId);
-                            if (currentDir) {
-                                const newFolder = {
-                                    id: 'folder_' + Math.random().toString(36).substr(2, 9),
-                                    name: name,
-                                    type: 'folder',
-                                    children: [],
-                                    size: 0,
-                                    createdAt: Date.now(),
-                                    isVault: false
-                                };
-                                vfs.addNode(currentDir, newFolder);
-                                saveVFSToDB();
-                                renderHostExplorer();
-                                broadcastTree();
-                                printCli('Created directory: ' + name, 'var(--neon-green)');
-                            }
-                        }
-                    } else if (cmd === 'cd') {
-                        const findVfsNode = (id) => isHost ? vfs.findNode(id) : (id === 'root' ? clientVFS : findClientNode(clientVFS, id));
-                        const targetId = args[1];
-                        if (!targetId || targetId === '..') {
-                            if (cliCurrentDirId === 'root') {
-                                printCli('Already at root.', 'var(--neon-red)');
-                            } else {
-                                const current = findVfsNode(cliCurrentDirId);
-                                cliCurrentDirId = (current && current.parent) ? current.parent.id : 'root';
-                                printCli('Directory changed.');
-                            }
-                        } else {
-                            const currentDir = findVfsNode(cliCurrentDirId);
-                            const target = (currentDir && currentDir.children) ? currentDir.children.find(n => n.id === targetId || n.name === targetId) : null;
-                            if (target && target.type === 'folder') {
-                                cliCurrentDirId = target.id;
-                                printCli('Changed directory to ' + target.name);
-                            } else {
-                                printCli('Directory not found.', 'var(--neon-red)');
-                            }
-                        }
-                    } else if (cmd === 'rm') {
-                        if (!isHost) {
-                            printCli('Error: Only Host can rm in CLI currently.', 'var(--neon-red)');
-                        } else {
-                            const targetId = args[1];
-                            if (targetId) {
-                                const node = vfs.findNode(targetId);
-                                if (node && node.parent) {
-                                    node.parent.children = node.parent.children.filter(c => c.id !== targetId);
-                                    saveVFSToDB();
-                                    renderHostExplorer();
-                                    broadcastTree();
-                                    printCli('Item deleted: ' + (node.name || targetId), 'var(--neon-green)');
-                                } else {
-                                    printCli('Target not found or cannot delete root.', 'var(--neon-red)');
-                                }
-                            } else {
-                                printCli('Missing target ID.', 'var(--neon-red)');
-                            }
-                        }
-                    } else if (cmd === 'js') {
-                        const code = val.slice(3).trim();
-                        if (!code) {
-                            printCli('Usage: js <javascript_code>', 'var(--neon-red)');
-                        } else if (typeof executeCliCodeSnippet === 'function') {
-                            executeCliCodeSnippet('js', code);
-                        }
-                    } else if (cmd === 'py') {
-                        const code = val.slice(3).trim();
-                        if (!code) {
-                            printCli('Usage: py <python_code>', 'var(--neon-red)');
-                        } else if (typeof executeCliCodeSnippet === 'function') {
-                            executeCliCodeSnippet('py', code);
-                        }
-                    } else if (cmd === 'run') {
-                        const targetName = args.slice(1).join(' ').trim();
-                        if (!targetName) {
-                            printCli('Usage: run <filename.js | filename.py>', 'var(--neon-red)');
-                        } else if (typeof executeCliFile === 'function') {
-                            executeCliFile(targetName);
-                        }
-                    } else if (cmd === 'board' || cmd === 'cyberboard') {
-                        if (typeof openCyberboardModal === 'function') {
-                            openCyberboardModal();
-                            printCli('Opened CyberBoard.', 'var(--neon-green)');
-                        }
-                    } else if (cmd === 'swarm') {
-                        printCli('⚡ P2P SWARM TORRENT ENGINE STATUS:', 'var(--neon-blue)');
-                        printCli('  Direct Swarm Mesh Peers: ' + (typeof swarmConnections !== 'undefined' ? swarmConnections.length : 0));
-                        printCli('  Known Remote Bitfields:  ' + (typeof swarmBitfields !== 'undefined' ? swarmBitfields.size : 0));
-                        printCli('  Local Bitfields Tracked: ' + (typeof localFileBitfields !== 'undefined' ? localFileBitfields.size : 0));
-                        printCli('  RAM Seeded Files Cache:  ' + (typeof seededSwarmFiles !== 'undefined' ? seededSwarmFiles.size : 0));
-                    } else {
-                        printCli('Command not found: ' + cmd, 'var(--neon-red)');
-                    }
-                } catch (err) {
-                    printCli('Error executing command: ' + err.message, 'var(--neon-red)');
-                }
-            }
-        });
-    }
-}
-
-// --- CYBER JUKEBOX ---
-const cyberJukebox = document.getElementById('cyber-jukebox');
-const jukeboxPlayer = document.getElementById('jukebox-player');
-const btnJukePlay = document.getElementById('btn-juke-play');
-const btnJukePause = document.getElementById('btn-juke-pause');
-const jukeTitle = document.getElementById('juke-title');
-const jukeTime = document.getElementById('juke-time');
-const btnJukeSync = document.getElementById('btn-juke-sync');
-const btnCloseJukebox = document.getElementById('btn-close-jukebox');
-
-let isJukeboxActive = false;
-let currentJukeboxFileId = null;
-
-function formatTime(secs) {
-    const min = Math.floor(secs / 60);
-    const sec = Math.floor(secs % 60).toString().padStart(2, '0');
-    return min + ':' + sec;
-}
-
-if (jukeboxPlayer) {
-    jukeboxPlayer.addEventListener('timeupdate', () => {
-        jukeTime.innerText = formatTime(jukeboxPlayer.currentTime) + ' / ' + (isNaN(jukeboxPlayer.duration) ? '0:00' : formatTime(jukeboxPlayer.duration));
-    });
-
-    jukeboxPlayer.addEventListener('ended', () => {
-        btnJukePlay.classList.remove('hidden');
-        btnJukePause.classList.add('hidden');
-    });
-}
-
-let activeJukeboxObjectUrl = null;
-let activeJukeboxDownloader = null;
-
-function stopJukeboxPlayback() {
-    if (activeJukeboxDownloader) {
-        const fid = activeJukeboxDownloader.fileId;
-        try { activeJukeboxDownloader.abort(); } catch (e) {}
-        if (activeSwarmDownloads.get(fid) === activeJukeboxDownloader) activeSwarmDownloads.delete(fid);
-        activeJukeboxDownloader = null;
-    }
-    if (cyberJukebox) cyberJukebox.classList.add('hidden');
-    if (jukeboxPlayer) {
-        try { jukeboxPlayer.pause(); } catch (e) {}
-        jukeboxPlayer.removeAttribute('src');
-        try { jukeboxPlayer.load(); } catch (e) {}
-    }
-    if (activeJukeboxObjectUrl) {
-        try { URL.revokeObjectURL(activeJukeboxObjectUrl); } catch (e) {}
-        activeJukeboxObjectUrl = null;
-    }
-    isJukeboxActive = false;
-    currentJukeboxFileId = null;
-}
-
-function loadJukeboxFile(file, objectUrl) {
-    if (activeJukeboxObjectUrl && activeJukeboxObjectUrl !== objectUrl) {
-        try { URL.revokeObjectURL(activeJukeboxObjectUrl); } catch (e) {}
-    }
-    activeJukeboxObjectUrl = objectUrl;
-    isJukeboxActive = true;
-    currentJukeboxFileId = file.id;
-    jukeTitle.innerText = file.name;
-    jukeboxPlayer.src = objectUrl;
-    cyberJukebox.classList.remove('hidden');
-}
-
-if (btnJukePlay) {
-    btnJukePlay.addEventListener('click', () => {
-        jukeboxPlayer.play().catch(e => console.warn("Jukebox play error:", e));
-        btnJukePlay.classList.add('hidden');
-        btnJukePause.classList.remove('hidden');
-        if (isHost) {
-            broadcastJukebox('JUKEBOX_PLAY', currentJukeboxFileId, jukeboxPlayer.currentTime);
-        }
-    });
-}
-
-if (btnJukePause) {
-    btnJukePause.addEventListener('click', () => {
-        jukeboxPlayer.pause();
-        btnJukePause.classList.add('hidden');
-        btnJukePlay.classList.remove('hidden');
-        if (isHost) {
-            broadcastJukebox('JUKEBOX_PAUSE', currentJukeboxFileId, jukeboxPlayer.currentTime);
-        }
-    });
-}
-
-if (btnJukeSync) {
-    btnJukeSync.addEventListener('click', () => {
-        if (isHost) {
-            broadcastJukebox('JUKEBOX_SYNC', currentJukeboxFileId, jukeboxPlayer.currentTime);
-            printCli('Jukebox sync signal broadcasted.', 'var(--neon-green)');
-        } else {
-            if (hostConnection && hostConnection.open) {
-                hostConnection.send({ type: 'JUKEBOX_REQUEST_SYNC' });
-            }
-        }
-    });
-}
-
-if (btnCloseJukebox) {
-    btnCloseJukebox.addEventListener('click', () => {
-        stopJukeboxPlayback();
-    });
-}
-
-function broadcastJukebox(type, fileId, time) {
-    const node = fileId ? vfs.findNode(fileId) : null;
-    if (node && isNodeConcealed(node)) return;
-    connections.forEach(c => {
-        if (c.open && c.isAuthenticated && (!node || isNodeAuthorizedForConnection(node, c))) {
-            safeSend(c, { type: type, fileId: fileId, time: time });
-        }
-    });
-}
-
-function hideContextMenu() {
-    contextTargetId = null;
-    if (typeof contextMenu !== 'undefined' && contextMenu) {
-        closeContextMenu();
-    }
-}
-
-function startGuestJukeboxTrack(fileId, seekTime = 0) {
-    if (!fileId || isHost) return;
-    const node = (typeof findClientNode === 'function') ? findClientNode(clientVFS, fileId) : null;
-    if (!node) return;
-    if (activeJukeboxDownloader) {
-        const oldFid = activeJukeboxDownloader.fileId;
-        try { activeJukeboxDownloader.abort(); } catch (e) {}
-        if (activeSwarmDownloads.get(oldFid) === activeJukeboxDownloader) activeSwarmDownloads.delete(oldFid);
-        activeJukeboxDownloader = null;
-    }
-    const totalChunks = Math.max(1, Math.ceil((node.size || 0) / CHUNK_SIZE));
-    const dl = new SwarmDownloader({
-        fileId: node.id,
-        fileName: node.name,
-        fileMime: node.mime || 'audio/mpeg',
-        fileSize: node.size || 0,
-        totalChunks,
-        isSequential: true,
-        onComplete: async (blob) => {
-            if (activeSwarmDownloads.get(node.id) === dl) activeSwarmDownloads.delete(node.id);
-            if (activeJukeboxDownloader === dl) activeJukeboxDownloader = null;
-            if (dl.aborted) return;
-            try {
-                let finalBlob = blob;
-                if (node.isEncrypted) {
-                    let pass = null;
-                    let cur = node.parent;
-                    while (cur) {
-                        if (clientUnlockedVaults && typeof clientUnlockedVaults[cur.id] === 'string' && clientUnlockedVaults[cur.id].length > 0) {
-                            pass = clientUnlockedVaults[cur.id];
-                            break;
-                        }
-                        cur = cur.parent;
-                    }
-                    if (!pass) {
-                        showToast("Unlock the Vault folder to play encrypted Jukebox audio.", "warning");
-                        return;
-                    }
-                    const buf = await blob.arrayBuffer();
-                    const dec = await decryptFile(buf, pass, node.salt, node.iv);
-                    finalBlob = new Blob([dec], { type: node.mime || 'audio/mpeg' });
-                }
-                if (dl.aborted) return;
-                clearCachedTransfer(node.id, totalChunks);
-                if (hostConnection && hostConnection.open && hasBurnPolicyInLineage(clientVFS, node.id)) {
-                    hostConnection.send({ type: 'BURN_CONSUMED', fileId: node.id });
-                }
-                const url = URL.createObjectURL(finalBlob);
-                loadJukeboxFile(node, url);
-                if (seekTime > 0) {
-                    jukeboxPlayer.currentTime = seekTime;
-                }
-                jukeboxPlayer.play().catch(e => console.warn("Guest Jukebox autoplay blocked:", e));
-                if (btnJukePlay) btnJukePlay.classList.add('hidden');
-                if (btnJukePause) btnJukePause.classList.remove('hidden');
-            } catch (err) {
-                console.warn("Guest Jukebox playback error:", err);
-            }
-        },
-        onError: () => {
-            if (activeSwarmDownloads.get(node.id) === dl) activeSwarmDownloads.delete(node.id);
-            if (activeJukeboxDownloader === dl) activeJukeboxDownloader = null;
-        }
-    });
-    activeJukeboxDownloader = dl;
-    activeSwarmDownloads.set(node.id, dl);
-    dl.start();
-}
-
-// Right click integration
-async function handleJukeboxContext(fileId) {
-    const file = isHost ? vfs.findNode(fileId) : (typeof findClientNode === 'function' ? findClientNode(clientVFS, fileId) : null);
-    if (!file) {
-        await cyberAlert("File not found in Virtual File System.", "FILE ERROR", true);
-        return;
-    }
-    const isAudio = file.name.match(/\.(mp3|wav|ogg|m4a|flac|aac)$/i) || (file.mime && file.mime.startsWith('audio/'));
-    if (!isAudio) {
-        await cyberAlert("Not a supported audio file. Name: " + file.name + ", Mime: " + file.mime, "AUDIO FORMAT NOTICE");
-        return;
-    }
-    
-    // Fetch file blob using getDecryptedFileObj to handle encryption, native handles, or memory blobs
-    if (isHost) {
-        try {
-            const fileBlob = await getDecryptedFileObj(file);
-            if (fileBlob) {
-                const url = URL.createObjectURL(fileBlob);
-                loadJukeboxFile(file, url);
-                jukeboxPlayer.play().catch(e => console.warn("Jukebox play error:", e));
-                btnJukePlay.classList.add('hidden');
-                btnJukePause.classList.remove('hidden');
-                broadcastJukebox('JUKEBOX_PLAY', file.id, 0);
-            }
-        } catch (err) {
-            await cyberAlert("Failed to read audio file: " + err, "JUKEBOX ERROR", true);
-        }
-    } else {
-        startGuestJukeboxTrack(file.id, 0);
-    }
-    
-    hideContextMenu();
-}
-
-// Add 'Play in Jukebox' to context menu
-const contextMenuActions = document.getElementById('context-menu');
-if (contextMenuActions) {
-    const playBtn = document.createElement('div');
-    playBtn.className = 'context-item';
-    playBtn.id = 'ctx-juke';
-    playBtn.setAttribute('role', 'menuitem');
-    playBtn.tabIndex = -1;
-    playBtn.innerHTML = '<span style="color:var(--neon-pink);">▶</span> Play in Jukebox';
-    contextMenuActions.appendChild(playBtn);
-    
-    playBtn.addEventListener('click', () => {
-        if (contextTargetId) handleJukeboxContext(contextTargetId);
-    });
-}
-
-// --- P2P ARCADE ---
-const arcadeLobbyModal = document.getElementById('arcade-lobby-modal');
-const btnCloseArcadeLobby = document.getElementById('btn-close-arcade-lobby');
-const btnArcadeGames = document.querySelectorAll('.btn-arcade-game');
-const arcadeLobbyTargetName = document.getElementById('arcade-lobby-target-name');
-
-const arcadeModal = document.getElementById('arcade-modal');
-const btnCloseArcade = document.getElementById('btn-close-arcade');
-const arcadeGameTitle = document.getElementById('arcade-game-title');
-const btnArcadeReset = document.getElementById('btn-arcade-reset');
-const arcadeStatus = document.getElementById('arcade-status');
-
-// Tic-Tac-Toe
-const ticTacToeBoard = document.getElementById('tic-tac-toe-board');
-const tttCells = document.querySelectorAll('.ttt-cell');
-let arcadeBoard = ['', '', '', '', '', '', '', '', ''];
-
-// Pong
-const pongCanvas = document.getElementById('pong-canvas');
-let pongCtx = null;
-if (pongCanvas) pongCtx = pongCanvas.getContext('2d');
-let pongState = {
-    ballX: 300, ballY: 200, ballVX: 5, ballVY: 5,
-    hostPaddleY: 150, guestPaddleY: 150,
-    score1: 0, score2: 0,
-    active: false, loopId: null
-};
-let myPongPaddle = 'host'; // 'host' or 'guest'
-
-// Chess
-const chessBoardEl = document.getElementById('chess-board');
-let chessGame = null;
-let myChessColor = 'w';
-let selectedChessSquare = null;
-
-// Global Arcade State
-let currentGameType = null; // 'tictactoe', 'pong', 'chess'
-let myArcadeMark = 'X'; // used for TTT and also side assignment (host/guest)
-let currentArcadeTurn = 'X';
-let arcadeOpponentId = null;
-let arcadeOpponentAlias = 'Opponent';
-let isArcadeActive = false;
-
-function renderArcadeBoard() {
-    tttCells.forEach((cell, idx) => {
-        cell.innerText = arcadeBoard[idx];
-        cell.style.color = arcadeBoard[idx] === 'X' ? 'var(--neon-pink)' : 'var(--neon-blue)';
-    });
-    
-    if (checkArcadeWin('X')) {
-        arcadeStatus.innerText = myArcadeMark === 'X' ? 'YOU WIN!' : (arcadeOpponentAlias + ' WINS!');
-    } else if (checkArcadeWin('O')) {
-        arcadeStatus.innerText = myArcadeMark === 'O' ? 'YOU WIN!' : (arcadeOpponentAlias + ' WINS!');
-    } else if (!arcadeBoard.includes('')) {
-        arcadeStatus.innerText = 'DRAW!';
-    } else {
-        arcadeStatus.innerText = currentArcadeTurn === myArcadeMark ? 'YOUR TURN' : (arcadeOpponentAlias + "'S TURN");
-    }
-}
-
-function checkArcadeWin(mark) {
-    const wins = [
-        [0,1,2], [3,4,5], [6,7,8], // rows
-        [0,3,6], [1,4,7], [2,5,8], // cols
-        [0,4,8], [2,4,6]           // diags
-    ];
-    return wins.some(combo => combo.every(idx => arcadeBoard[idx] === mark));
-}
-
-function openArcade(gameType, opponentId, mark, opponentAlias = 'Opponent') {
-    currentGameType = gameType;
-    arcadeOpponentId = opponentId;
-    arcadeOpponentAlias = opponentAlias;
-    myArcadeMark = mark;
-    isArcadeActive = true;
-    if (pongState) {
-        pongState.active = false;
-        if (pongState.loopId) {
-            cancelAnimationFrame(pongState.loopId);
-            pongState.loopId = null;
-        }
-    }
-    
-    // Hide all boards first (including NES emulator if open)
-    if (typeof window.stopSwarmEmulator === 'function') window.stopSwarmEmulator();
-    const emuContainer = document.getElementById('emulator-container');
-    if (emuContainer) emuContainer.classList.add('hidden');
-    if (btnArcadeReset) btnArcadeReset.classList.remove('hidden');
-    ticTacToeBoard.classList.add('hidden');
-    pongCanvas.classList.add('hidden');
-    chessBoardEl.classList.add('hidden');
-    
-    if (gameType === 'tictactoe') {
-        arcadeGameTitle.innerText = 'NEON-TAC-TOE';
-        arcadeBoard = ['', '', '', '', '', '', '', '', ''];
-        currentArcadeTurn = 'X';
-        ticTacToeBoard.classList.remove('hidden');
-        renderArcadeBoard();
-    } else if (gameType === 'pong') {
-        arcadeGameTitle.innerText = 'CYBER-PONG';
-        pongCanvas.classList.remove('hidden');
-        myPongPaddle = (mark === 'X' ? 'host' : 'guest'); // X is inviter, O is invitee
-        startPong();
-    } else if (gameType === 'chess') {
-        arcadeGameTitle.innerText = 'HOLO-CHESS';
-        chessBoardEl.classList.remove('hidden');
-        myChessColor = (mark === 'X' ? 'w' : 'b'); // X is inviter (white), O is invitee (black)
-        startChess();
-    }
-    
-    if (arcadeModal) arcadeModal.classList.remove('hidden');
-}
-
-// ----------------------------------------------------
-// PONG LOGIC
-// ----------------------------------------------------
-function startPong() {
-    if (pongState && pongState.loopId) {
-        cancelAnimationFrame(pongState.loopId);
-    }
-    pongState = {
-        ballX: 300, ballY: 200, ballVX: 5, ballVY: 5,
-        hostPaddleY: 150, guestPaddleY: 150,
-        score1: 0, score2: 0,
-        active: true, loopId: null
-    };
-    arcadeStatus.innerText = 'USE UP/DOWN ARROWS, MOUSE OR TOUCH';
-    
-    if (!window._pongKeyHandlerAttached) {
-        window._pongKeyHandlerAttached = true;
-        window.addEventListener('keydown', (e) => {
-            if (!pongState || !pongState.active || currentGameType !== 'pong') return;
-            if (!arcadeModal || arcadeModal.classList.contains('hidden')) return;
-            if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') {
-                e.preventDefault();
-                if (myPongPaddle === 'host') pongState.hostPaddleY = Math.max(0, pongState.hostPaddleY - 22);
-                else pongState.guestPaddleY = Math.max(0, pongState.guestPaddleY - 22);
-                sendPongMove();
-            } else if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') {
-                e.preventDefault();
-                if (myPongPaddle === 'host') pongState.hostPaddleY = Math.min(300, pongState.hostPaddleY + 22);
-                else pongState.guestPaddleY = Math.min(300, pongState.guestPaddleY + 22);
-                sendPongMove();
-            }
-        });
-    }
-
-    pongCanvas.onmousemove = (e) => {
-        if(!pongState.active) return;
-        const rect = pongCanvas.getBoundingClientRect();
-        const scaleY = rect.height ? (pongCanvas.height / rect.height) : 1;
-        const y = (e.clientY - rect.top) * scaleY - 50; // 50 is half paddle height
-        if (myPongPaddle === 'host') pongState.hostPaddleY = Math.max(0, Math.min(300, y));
-        else pongState.guestPaddleY = Math.max(0, Math.min(300, y));
-        sendPongMove();
-    };
-    pongCanvas.ontouchmove = (e) => {
-        if(!pongState.active) return;
-        e.preventDefault();
-        const rect = pongCanvas.getBoundingClientRect();
-        const scaleY = rect.height ? (pongCanvas.height / rect.height) : 1;
-        const y = (e.touches[0].clientY - rect.top) * scaleY - 50;
-        if (myPongPaddle === 'host') pongState.hostPaddleY = Math.max(0, Math.min(300, y));
-        else pongState.guestPaddleY = Math.max(0, Math.min(300, y));
-        sendPongMove();
-    };
-    
-    if (myPongPaddle === 'host') {
-        // Host runs the physics loop
-        pongState.loopId = requestAnimationFrame(pongPhysicsLoop);
-    } else {
-        // Guest just renders
-        pongState.loopId = requestAnimationFrame(pongRenderLoop);
-    }
-}
-
-function sendPongMove() {
-    const moveData = { type: 'ARCADE_MOVE', gameType: 'pong', paddleY: myPongPaddle === 'host' ? pongState.hostPaddleY : pongState.guestPaddleY };
-    sendArcadeData(moveData);
-}
-
-function sendArcadeData(data) {
-    const payload = (data && typeof data === 'object' && !data.fromId && typeof peer !== 'undefined' && peer && peer.id)
-        ? { ...data, fromId: peer.id }
-        : data;
-    if (isHost) {
-        const opponent = connections.find(c => c.peer === arcadeOpponentId && c.open && c.isAuthenticated);
-        if (opponent) safeSend(opponent, payload);
-    } else {
-        if (hostConnection && hostConnection.open) {
-            if (arcadeOpponentId === hostConnection.peer) {
-                safeSend(hostConnection, payload);
-            } else {
-                safeSend(hostConnection, { type: 'ARCADE_RELAY', targetId: arcadeOpponentId, data: payload });
-            }
-        }
-    }
-}
-
-function pongPhysicsLoop() {
-    if (!pongState.active) return;
-    
-    pongState.ballX += pongState.ballVX;
-    pongState.ballY += pongState.ballVY;
-    
-    // Top/Bottom bounce
-    if (pongState.ballY <= 0) {
-        pongState.ballY = 0;
-        pongState.ballVY = Math.abs(pongState.ballVY);
-    } else if (pongState.ballY >= 390) {
-        pongState.ballY = 390;
-        pongState.ballVY = -Math.abs(pongState.ballVY);
-    }
-    
-    // Paddle bounce (Host is Left, Guest is Right)
-    // Left paddle
-    if (pongState.ballX <= 20 && pongState.ballX >= 10 && pongState.ballY + 10 >= pongState.hostPaddleY && pongState.ballY <= pongState.hostPaddleY + 100) {
-        pongState.ballVX = Math.abs(pongState.ballVX);
-        pongState.ballVY = (pongState.ballY - (pongState.hostPaddleY + 50)) * 0.1;
-    }
-    // Right paddle
-    if (pongState.ballX >= 570 && pongState.ballX <= 580 && pongState.ballY + 10 >= pongState.guestPaddleY && pongState.ballY <= pongState.guestPaddleY + 100) {
-        pongState.ballVX = -Math.abs(pongState.ballVX);
-        pongState.ballVY = (pongState.ballY - (pongState.guestPaddleY + 50)) * 0.1;
-    }
-    
-    // Scoring
-    if (pongState.ballX < 0) { pongState.score2++; resetPongBall(); }
-    if (pongState.ballX > 600) { pongState.score1++; resetPongBall(); }
-    
-    // Sync to guest at a stable rate (we can sync every frame or every few frames. For local p2p, every frame is usually fine if network is good, otherwise we'd decouple. Let's do every frame for now).
-    sendArcadeData({ 
-        type: 'ARCADE_MOVE', gameType: 'pong_sync', 
-        ballX: pongState.ballX, ballY: pongState.ballY, 
-        ballVX: pongState.ballVX, ballVY: pongState.ballVY,
-        score1: pongState.score1, score2: pongState.score2,
-        hostPaddleY: pongState.hostPaddleY // also sync host paddle so guest sees it
-    });
-    
-    renderPong();
-    pongState.loopId = requestAnimationFrame(pongPhysicsLoop);
-}
-
-function pongRenderLoop() {
-    if (!pongState.active) return;
-    renderPong();
-    pongState.loopId = requestAnimationFrame(pongRenderLoop);
-}
-
-function resetPongBall() {
-    pongState.ballX = 300;
-    pongState.ballY = 200;
-    pongState.ballVX = (Math.random() > 0.5 ? 5 : -5);
-    pongState.ballVY = (Math.random() * 6) - 3;
-}
-
-function renderPong() {
-    if (!pongCtx) return;
-    pongCtx.fillStyle = '#000';
-    pongCtx.fillRect(0, 0, 600, 400);
-    
-    pongCtx.fillStyle = '#39ff14';
-    pongCtx.fillRect(10, pongState.hostPaddleY, 10, 100);
-    pongCtx.fillRect(580, pongState.guestPaddleY, 10, 100);
-    
-    // Ball is 10x10
-    pongCtx.fillRect(pongState.ballX, pongState.ballY, 10, 10);
-    
-    pongCtx.font = '24px monospace';
-    pongCtx.fillText(pongState.score1, 150, 50);
-    pongCtx.fillText(pongState.score2, 450, 50);
-    
-    // Center line
-    for(let i=0; i<400; i+=20) {
-        pongCtx.fillRect(299, i, 2, 10);
-    }
-}
-
-// ----------------------------------------------------
-// CHESS LOGIC
-// ----------------------------------------------------
-async function startChess() {
-    if (typeof Chess === 'undefined' && window.LocalCastLazyLoader) {
-        if (arcadeStatus) arcadeStatus.innerText = 'Loading Chess engine...';
-        try {
-            await window.LocalCastLazyLoader.load('chess');
-        } catch (err) {
-            if (arcadeStatus) arcadeStatus.innerText = 'Chess engine failed to load (offline or blocked).';
-            return;
-        }
-    }
-    if (typeof Chess === 'undefined') {
-        arcadeStatus.innerText = 'Chess library not loaded!';
-        return;
-    }
-    chessGame = new Chess();
-    selectedChessSquare = null;
-    arcadeStatus.innerText = myChessColor === 'w' ? 'YOUR TURN (WHITE)' : (arcadeOpponentAlias + "'S TURN (WHITE)");
-    renderChess();
-}
-
-function renderChess() {
-    if (!chessGame || !chessBoardEl) return;
-    chessBoardEl.innerHTML = '';
-    const board = chessGame.board(); // 8x8 array
-    
-    for (let r = 0; r < 8; r++) {
-        for (let c = 0; c < 8; c++) {
-            // If playing black, flip the board rendering
-            const renderR = myChessColor === 'b' ? 7 - r : r;
-            const renderC = myChessColor === 'b' ? 7 - c : c;
-            const sq = board[renderR][renderC];
-            
-            const files = 'abcdefgh';
-            const squareName = files[renderC] + (8 - renderR);
-            
-            const cell = document.createElement('div');
-            cell.style.width = '100%';
-            cell.style.height = '100%';
-            cell.style.display = 'flex';
-            cell.style.justifyContent = 'center';
-            cell.style.alignItems = 'center';
-            cell.style.fontSize = '2rem';
-            cell.style.cursor = 'pointer';
-            
-            const isLight = (renderR + renderC) % 2 === 0;
-            cell.style.backgroundColor = isLight ? '#eee' : '#555';
-            
-            if (selectedChessSquare === squareName) {
-                cell.style.backgroundColor = 'var(--neon-pink)';
-            }
-            
-            if (sq) {
-                // Map to unicode
-                const pieceMap = {
-                    'p': '♟', 'n': '♞', 'b': '♝', 'r': '♜', 'q': '♛', 'k': '♚',
-                    'P': '♙', 'N': '♘', 'B': '♗', 'R': '♖', 'Q': '♕', 'K': '♔'
-                };
-                const key = sq.color === 'w' ? sq.type.toUpperCase() : sq.type;
-                cell.innerText = pieceMap[key];
-                cell.style.color = sq.color === 'w' ? '#fff' : '#000';
-                if (sq.color === 'w') cell.style.textShadow = '0 0 2px #000';
-            }
-            
-            cell.addEventListener('click', () => handleChessClick(squareName));
-            chessBoardEl.appendChild(cell);
-        }
-    }
-    
-    // Check status
-    if (chessGame.in_checkmate()) {
-        arcadeStatus.innerText = 'CHECKMATE! ' + (chessGame.turn() === myChessColor ? (arcadeOpponentAlias + ' WINS!') : 'YOU WIN!');
-    } else if (chessGame.in_draw() || chessGame.in_stalemate()) {
-        arcadeStatus.innerText = 'DRAW!';
-    } else if (chessGame.in_check()) {
-        arcadeStatus.innerText = 'CHECK! ' + (chessGame.turn() === myChessColor ? 'YOUR TURN' : (arcadeOpponentAlias + "'S TURN"));
-    } else {
-        arcadeStatus.innerText = chessGame.turn() === myChessColor ? 'YOUR TURN' : (arcadeOpponentAlias + "'S TURN");
-    }
-}
-
-function handleChessClick(square) {
-    if (!chessGame || chessGame.turn() !== myChessColor) return; // Not my turn
-    
-    if (selectedChessSquare) {
-        if (selectedChessSquare === square) {
-            selectedChessSquare = null;
-            renderChess();
-            return;
-        }
-        // Try to move
-        const move = chessGame.move({
-            from: selectedChessSquare,
-            to: square,
-            promotion: 'q' // Always promote to queen for simplicity
-        });
-        
-        if (move) {
-            // Valid move!
-            selectedChessSquare = null;
-            renderChess();
-            sendArcadeData({ type: 'ARCADE_MOVE', gameType: 'chess', fen: chessGame.fen() });
-        } else {
-            // Only select another square if it contains one of our own pieces
-            const piece = chessGame.get(square);
-            selectedChessSquare = (piece && piece.color === myChessColor) ? square : null;
-            renderChess();
-        }
-    } else {
-        const piece = chessGame.get(square);
-        if (piece && piece.color === myChessColor) {
-            selectedChessSquare = square;
-            renderChess();
-        }
-    }
-}
-
-function getMyAlias() {
-    return (typeof profile !== 'undefined' && profile && profile.name) ? profile.name : ((typeof guestAlias !== 'undefined' && guestAlias) ? guestAlias : 'HOST');
-}
-
-async function handleArcadeNetwork(data) {
-    if (!data || typeof data !== 'object') return;
-    const senderId = data.fromId || (!isHost && typeof hostConnection !== 'undefined' && hostConnection ? hostConnection.peer : null);
-    const isCurrentOpponent = !!(isArcadeActive && arcadeOpponentId && senderId === arcadeOpponentId);
-
-    if (data.type === 'ARCADE_INVITE') {
-        const inviterName = data.fromAlias || (senderId ? senderId.substring(0, 6) : "Peer");
-        const gameName = data.gameType === 'pong' ? 'Cyber-Pong' : (data.gameType === 'chess' ? 'Holo-Chess' : 'Neon-Tac-Toe');
-        
-        const accepted = await cyberConfirm("Arcade match request from " + inviterName + " to play " + gameName + ". Accept challenge?", "P2P ARCADE CHALLENGE");
-        if (accepted) {
-            if (isHost) {
-                const opponent = connections.find(c => c.peer === senderId && c.open && c.isAuthenticated);
-                if (opponent) safeSend(opponent, { type: 'ARCADE_ACCEPT', gameType: data.gameType, fromId: peer.id, fromAlias: getMyAlias() });
-            } else {
-                if (hostConnection && hostConnection.open) safeSend(hostConnection, { type: 'ARCADE_RELAY', targetId: senderId, data: { type: 'ARCADE_ACCEPT', gameType: data.gameType, fromId: peer.id, fromAlias: getMyAlias() } });
-            }
-            openArcade(data.gameType, senderId, 'O', data.fromAlias || 'Opponent');
-        } else {
-            if (isHost) {
-                const opponent = connections.find(c => c.peer === senderId && c.open && c.isAuthenticated);
-                if (opponent) safeSend(opponent, { type: 'ARCADE_DECLINE', fromId: peer.id });
-            } else {
-                if (hostConnection && hostConnection.open) safeSend(hostConnection, { type: 'ARCADE_RELAY', targetId: senderId, data: { type: 'ARCADE_DECLINE', fromId: peer.id } });
-            }
-        }
-    } else if (data.type === 'ARCADE_ACCEPT') {
-        showToast((data.fromAlias || 'Opponent') + " accepted!");
-        openArcade(data.gameType, senderId, 'X', data.fromAlias || 'Opponent');
-    } else if (data.type === 'ARCADE_DECLINE') {
-        if (data.reason === 'closed') {
-            if (!isCurrentOpponent) return;
-            showToast((arcadeOpponentAlias || 'Opponent') + " left the Arcade match.", "info");
-            if (arcadeModal) arcadeModal.classList.add('hidden');
-            isArcadeActive = false;
-            pongState.active = false;
-            if (pongState.loopId) cancelAnimationFrame(pongState.loopId);
-        } else {
-            await cyberAlert("Arcade match request was declined.", "ARCADE STATUS");
-        }
-    } else if (data.type === 'ARCADE_MOVE') {
-        if (!isCurrentOpponent) return;
-        if (data.gameType === 'tictactoe') {
-            if (!Array.isArray(data.board) || data.board.length !== 9 || !data.board.every(cell => cell === '' || cell === 'X' || cell === 'O')) return;
-            if (data.turn !== 'X' && data.turn !== 'O') return;
-            arcadeBoard = data.board.slice();
-            currentArcadeTurn = data.turn;
-            renderArcadeBoard();
-        } else if (data.gameType === 'pong') {
-            if (typeof data.paddleY !== 'number' || !Number.isFinite(data.paddleY)) return;
-            if (myPongPaddle === 'host') pongState.guestPaddleY = data.paddleY;
-            else pongState.hostPaddleY = data.paddleY;
-        } else if (data.gameType === 'pong_sync') {
-            if (myPongPaddle === 'guest' && typeof data.ballX === 'number' && typeof data.ballY === 'number') {
-                pongState.ballX = data.ballX;
-                pongState.ballY = data.ballY;
-                pongState.ballVX = data.ballVX;
-                pongState.ballVY = data.ballVY;
-                pongState.score1 = data.score1;
-                pongState.score2 = data.score2;
-                pongState.hostPaddleY = data.hostPaddleY;
-            }
-        } else if (data.gameType === 'chess') {
-            if (chessGame && typeof data.fen === 'string') {
-                try {
-                    if (chessGame.load(data.fen)) {
-                        selectedChessSquare = null;
-                        renderChess();
-                    }
-                } catch (e) {}
-            }
-        }
-    } else if (data.type === 'ARCADE_RESET') {
-        if (!isCurrentOpponent) return;
-        if (currentGameType === 'tictactoe') {
-            arcadeBoard = ['', '', '', '', '', '', '', '', ''];
-            currentArcadeTurn = 'X';
-            renderArcadeBoard();
-        } else if (currentGameType === 'pong') {
-            resetPongBall();
-            pongState.score1 = 0;
-            pongState.score2 = 0;
-        } else if (currentGameType === 'chess') {
-            selectedChessSquare = null;
-            if (chessGame) chessGame.reset();
-            renderChess();
-        }
-    }
-}
-
-if (btnCloseArcade) {
-    btnCloseArcade.addEventListener('click', () => {
-        if (typeof window.stopSwarmEmulator === 'function') window.stopSwarmEmulator();
-        if (isArcadeActive && arcadeOpponentId) {
-            sendArcadeData({ type: 'ARCADE_DECLINE', fromId: peer ? peer.id : null, reason: 'closed' });
-        }
-        arcadeModal.classList.add('hidden');
-        isArcadeActive = false;
-        pongState.active = false;
-        if (pongState.loopId) cancelAnimationFrame(pongState.loopId);
-    });
-}
-
-tttCells.forEach((cell, idx) => {
-    cell.addEventListener('click', () => {
-        if (!isArcadeActive || currentArcadeTurn !== myArcadeMark || arcadeBoard[idx] !== '') return;
-        if (checkArcadeWin('X') || checkArcadeWin('O')) return;
-        
-        arcadeBoard[idx] = myArcadeMark;
-        currentArcadeTurn = myArcadeMark === 'X' ? 'O' : 'X';
-        renderArcadeBoard();
-        
-        const moveData = { type: 'ARCADE_MOVE', gameType: 'tictactoe', board: arcadeBoard, turn: currentArcadeTurn };
-        sendArcadeData(moveData);
-    });
-});
-
-if (btnArcadeReset) {
-    btnArcadeReset.addEventListener('click', () => {
-        const resetData = { type: 'ARCADE_RESET', gameType: currentGameType };
-        if (currentGameType === 'tictactoe') {
-            arcadeBoard = ['', '', '', '', '', '', '', '', ''];
-            currentArcadeTurn = 'X';
-            renderArcadeBoard();
-        } else if (currentGameType === 'pong') {
-            resetPongBall();
-            pongState.score1 = 0;
-            pongState.score2 = 0;
-        } else if (currentGameType === 'chess') {
-            selectedChessSquare = null;
-            if (chessGame) chessGame.reset();
-            renderChess();
-        }
-        
-        sendArcadeData(resetData);
-    });
-}
-
-if (btnCloseArcadeLobby) {
-    btnCloseArcadeLobby.addEventListener('click', () => {
-        arcadeLobbyModal.classList.add('hidden');
-    });
-}
-
-btnArcadeGames.forEach(btn => {
-    btn.addEventListener('click', () => {
-        const gameType = btn.getAttribute('data-game');
-        arcadeLobbyModal.classList.add('hidden');
-        
-        // Send Invite
-        if (!currentRadarGuestId) return;
-        if (isHost) {
-            const opponent = connections.find(c => c.peer === currentRadarGuestId);
-            if (opponent) opponent.send({ type: 'ARCADE_INVITE', gameType: gameType, fromId: peer.id, fromAlias: getMyAlias() });
-        } else {
-            if (hostConnection) hostConnection.send({ type: 'ARCADE_RELAY', targetId: currentRadarGuestId, data: { type: 'ARCADE_INVITE', gameType: gameType, fromId: peer.id, fromAlias: getMyAlias() } });
-        }
-        showToast("Arcade Invite sent to " + currentRadarGuestAlias + "!");
-        const radarGuestModal = document.getElementById('radar-guest-modal');
-        if (radarGuestModal) radarGuestModal.classList.add('hidden');
-    });
-});
-
-// Add 'Invite to Arcade' to Guest Control Modal
-const btnRadarArcade = document.getElementById('btn-radar-arcade');
-if (btnRadarArcade) {
-    btnRadarArcade.addEventListener('click', () => {
-        if (!currentRadarGuestId) return;
-        if (arcadeLobbyTargetName) arcadeLobbyTargetName.innerText = currentRadarGuestAlias;
-        arcadeLobbyModal.classList.remove('hidden');
-    });
-}
 
 // =========================================================================
 // MODULE 1: END-TO-END EPHEMERAL ENCRYPTION (ECDH P-256 + AES-GCM-256)
@@ -16439,12 +11382,13 @@ function startSwarmDownload(fileId) {
                     salt: node.salt,
                     iv: node.iv,
                     cachedPassword: pass,
+                    verified: !!verifyInfo.verified,
                     sha256: verifyInfo.sha256 || null,
                     totalChunks,
                     onDecrypted: async (decryptedBlob) => {
                         triggerDownload(decryptedBlob, node.name, node.mime, fileId);
                         finishTransfer(fileId, {
-                            verified: true,
+                            verified: !!verifyInfo.verified,
                             sha256: verifyInfo.sha256 || null,
                             encrypted: true,
                             size: decryptedBlob.size
@@ -16467,7 +11411,7 @@ function startSwarmDownload(fileId) {
             } else {
                 triggerDownload(blob, node.name, node.mime, fileId);
                 finishTransfer(fileId, {
-                    verified: true,
+                    verified: !!verifyInfo.verified,
                     sha256: verifyInfo.sha256 || null,
                     size: blob.size
                 });
@@ -16529,7 +11473,27 @@ async function startMediaStream(fileId, name, mime, size) {
         btnDownloadMedia.style.display = 'none';
     }
 
-    const totalChunks = Math.max(1, Math.ceil(size / CHUNK_SIZE));
+    const numericSize = Number(size);
+    const safeFileSize = (size !== undefined && size !== null && Number.isFinite(numericSize) && numericSize >= 0) ? numericSize : null;
+    let totalChunks = safeFileSize !== null ? Math.max(1, Math.ceil(safeFileSize / CHUNK_SIZE)) : 0;
+    if (safeFileSize === null) {
+        // Size was not announced: try the peer bitfield to infer the chunk count.
+        try {
+            if (typeof swarmBitfields !== 'undefined' && swarmBitfields) {
+                swarmBitfields.forEach((bits, key) => {
+                    if (key.endsWith(`:${fileId}`) && bits && bits.size) {
+                        totalChunks = Math.max(totalChunks, bits.size);
+                    }
+                });
+            }
+        } catch (e) {}
+    }
+    if (safeFileSize === null && totalChunks === 0) {
+        if (bufferContainer) bufferContainer.classList.add('hidden');
+        mediaContainer.innerHTML = '<div style="padding: 2rem; text-align: center; color: var(--neon-red); font-family: var(--font-mono);">STREAM UNAVAILABLE: FILE SIZE UNKNOWN. Ask the host to share this file again.</div>';
+        showToast('Stream unavailable: file size unknown.', 'error');
+        return;
+    }
     let mediaElement = null;
     let playbackStarted = false;
     let lastPartialUrl = null;
@@ -16567,7 +11531,7 @@ async function startMediaStream(fileId, name, mime, size) {
         fileId,
         fileName: name,
         fileMime: mime,
-        fileSize: size,
+        fileSize: safeFileSize,
         totalChunks,
         isSequential: true, // Sequential chunks 0, 1, 2, 3...
         onChunk: (index, chunk) => {
@@ -16615,16 +11579,14 @@ async function startMediaStream(fileId, name, mime, size) {
             if (downloader.aborted || activeMediaStreamDownloader !== downloader) return;
             let fullBlob = rawBlob;
             if (isEncryptedStream && streamNode) {
-                let pass = typeof clientUnlockedVaults[fileId] === 'string' ? clientUnlockedVaults[fileId] : null;
-                if (!pass) {
-                    let cur = streamNode.parent || clientCurrentDir;
-                    while (cur) {
-                        if (typeof clientUnlockedVaults[cur.id] === 'string' && clientUnlockedVaults[cur.id].length > 0) {
-                            pass = clientUnlockedVaults[cur.id];
-                            break;
-                        }
-                        cur = cur.parent;
+                let pass = null;
+                let cur = streamNode.parent || clientCurrentDir;
+                while (cur) {
+                    if (typeof clientUnlockedVaults[cur.id] === 'string' && clientUnlockedVaults[cur.id].length > 0) {
+                        pass = clientUnlockedVaults[cur.id];
+                        break;
                     }
+                    cur = cur.parent;
                 }
                 if (!pass) {
                     pass = await cyberPrompt(`Enter password to decrypt stream "${name}":`, "", "VAULT DECRYPTION");
@@ -16719,1650 +11681,14 @@ async function startMediaStream(fileId, name, mime, size) {
 }
 
 
-// =========================================================================
-// FEATURE 1: LIVE IN-BROWSER CODE RUNNER (QUICKPAD & HACKER CLI)
-// =========================================================================
-
-const btnPadRun = document.getElementById('btn-pad-run');
-const padConsoleDrawer = document.getElementById('pad-console-drawer');
-const padConsoleOutput = document.getElementById('pad-console-output');
-const padConsoleRuntimeBadge = document.getElementById('pad-console-runtime-badge');
-const padConsoleExecTime = document.getElementById('pad-console-exec-time');
-const padConsoleBroadcast = document.getElementById('pad-console-broadcast');
-const btnPadConsoleClear = document.getElementById('btn-pad-console-clear');
-const btnPadConsoleClose = document.getElementById('btn-pad-console-close');
-
-let pyodideInstance = null;
-let pyodideLoadingPromise = null;
-let activeJsWorker = null;
-
-function appendPadConsoleLine(text, level = 'log', metaPrefix = '') {
-    if (!padConsoleOutput) return;
-    if (padConsoleDrawer && padConsoleDrawer.classList.contains('hidden')) {
-        padConsoleDrawer.classList.remove('hidden');
-    }
-    const line = document.createElement('div');
-    line.className = `pad-console-line ${level}`;
-    const timestamp = new Date().toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    line.textContent = `[${timestamp}]${metaPrefix ? ' ' + metaPrefix : ''} ${text}`;
-    padConsoleOutput.appendChild(line);
-    padConsoleOutput.scrollTop = padConsoleOutput.scrollHeight;
-}
-
-function broadcastPadCodeOutput(fileName, runtime, lines, execMs) {
-    if (!padConsoleBroadcast || !padConsoleBroadcast.checked) return;
-    const senderName = (typeof getMyAlias === 'function') ? getMyAlias() : (isHost ? 'Host' : guestAlias);
-    const payload = {
-        type: 'PAD_CODE_OUTPUT',
-        sender: senderName,
-        fileName,
-        runtime,
-        lines,
-        execMs
-    };
-    if (isHost) {
-        connections.forEach(c => {
-            if (c.open && c.isAuthenticated && c.permissions && c.permissions.scratchpad) {
-                safeSend(c, payload);
-            }
-        });
-    } else if (hostConnection && hostConnection.open) {
-        safeSend(hostConnection, payload);
-    }
-}
-
-function handleRemotePadCodeOutput(data) {
-    if (!data || !Array.isArray(data.lines)) return;
-    if (padConsoleDrawer && padConsoleDrawer.classList.contains('hidden')) {
-        padConsoleDrawer.classList.remove('hidden');
-    }
-    if (padConsoleRuntimeBadge && data.runtime) {
-        padConsoleRuntimeBadge.textContent = `${data.runtime} • ${data.sender || 'PEER'}`;
-    }
-    if (padConsoleExecTime && typeof data.execMs === 'number') {
-        padConsoleExecTime.textContent = `(${data.execMs}ms by ${data.sender || 'Peer'})`;
-    }
-    appendPadConsoleLine(`⚡ ${data.sender || 'Peer'} executed ${data.fileName || 'script'} (${data.runtime || 'SANDBOX'}):`, 'remote');
-    data.lines.forEach(item => {
-        appendPadConsoleLine(item.text, item.level === 'error' ? 'error' : (item.level === 'warn' ? 'warn' : 'remote'), `[${data.sender || 'Peer'}]`);
-    });
-}
-
-function runJavaScriptInWorker(code, timeoutMs = 5000) {
-    return new Promise((resolve) => {
-        if (activeJsWorker) {
-            try { activeJsWorker.cleanup(true); } catch (e) {}
-            activeJsWorker = null;
-        }
-        const startTime = performance.now();
-        const logs = [];
-        const MAX_JS_LOGS = 500;
-        let logTruncated = false;
-        let settled = false;
-        const runToken = 'lc_js_' + Math.random().toString(36).slice(2) + '_' + Date.now();
-
-        // Execute collaborator JS inside an opaque-origin sandboxed iframe
-        // (sandbox="allow-scripts" WITHOUT allow-same-origin) + strict CSP so it
-        // has ZERO access to Local-Cast's indexedDB, localStorage, cookies, DOM, or network.
-        const iframe = document.createElement('iframe');
-        iframe.setAttribute('sandbox', 'allow-scripts');
-        iframe.setAttribute('aria-hidden', 'true');
-        iframe.style.cssText = 'position:fixed;width:0;height:0;border:0;opacity:0;pointer-events:none;';
-
-        const innerScript = `
-            const TOKEN = ${JSON.stringify(runToken)};
-            const MAX_LOGS = ${MAX_JS_LOGS};
-            let sentLogs = 0;
-            let activeWorker = null;
-            let workerUrl = null;
-
-            function postOut(msg) {
-                try { parent.postMessage(Object.assign({ token: TOKEN }, msg), '*'); } catch (e) {}
-            }
-            function formatVal(v) {
-                if (v === undefined) return 'undefined';
-                if (v === null) return 'null';
-                if (typeof v === 'object') {
-                    try { return JSON.stringify(v, null, 2); } catch (e) { return String(v); }
-                }
-                return String(v);
-            }
-            function emitLog(level, text) {
-                if (sentLogs < MAX_LOGS) {
-                    sentLogs++;
-                    postOut({ type: 'log', level, text });
-                } else if (sentLogs === MAX_LOGS) {
-                    sentLogs++;
-                    postOut({ type: 'log', level: 'warn', text: '[Output truncated at ' + MAX_LOGS + ' lines]' });
-                }
-            }
-            function cleanupInner() {
-                if (activeWorker) {
-                    try { activeWorker.terminate(); } catch (e) {}
-                    activeWorker = null;
-                }
-                if (workerUrl) {
-                    try { URL.revokeObjectURL(workerUrl); } catch (e) {}
-                    workerUrl = null;
-                }
-            }
-
-            async function runDirect(code) {
-                const sendLog = (level, args) => emitLog(level, args.map(formatVal).join(' '));
-                console.log = (...args) => sendLog('log', args);
-                console.info = (...args) => sendLog('log', args);
-                console.warn = (...args) => sendLog('warn', args);
-                console.error = (...args) => sendLog('error', args);
-                try {
-                    const AsyncFunction = Object.getPrototypeOf(async function(){}).constructor;
-                    const fn = new AsyncFunction(code);
-                    const result = await fn();
-                    if (result !== undefined) sendLog('log', ['↵ Return:', result]);
-                } catch (err) {
-                    sendLog('error', [err && err.stack ? err.stack : String(err)]);
-                }
-                postOut({ type: 'done' });
-            }
-
-            window.addEventListener('message', (e) => {
-                if (!e.data || e.data.token !== TOKEN) return;
-                if (e.data.type === 'terminate') {
-                    cleanupInner();
-                    return;
-                }
-                if (e.data.type !== 'run') return;
-                const userCode = String(e.data.code || '');
-                // Prefer a Blob Worker inside this opaque-origin iframe so infinite
-                // loops stay off the UI thread and can be terminated by watchdog.
-                try {
-                    const workerSrc = \`
-                        const MAX_W_LOGS = ${MAX_JS_LOGS};
-                        let wLogs = 0;
-                        const formatVal = (v) => {
-                            if (v === undefined) return 'undefined';
-                            if (v === null) return 'null';
-                            if (typeof v === 'object') {
-                                try { return JSON.stringify(v, null, 2); } catch (e) { return String(v); }
-                            }
-                            return String(v);
-                        };
-                        const sendLog = (level, args) => {
-                            if (wLogs < MAX_W_LOGS) {
-                                wLogs++;
-                                self.postMessage({ type: 'log', level, text: args.map(formatVal).join(' ') });
-                            } else if (wLogs === MAX_W_LOGS) {
-                                wLogs++;
-                                self.postMessage({ type: 'log', level: 'warn', text: '[Output truncated at ' + MAX_W_LOGS + ' lines]' });
-                            }
-                        };
-                        console.log = (...args) => sendLog('log', args);
-                        console.info = (...args) => sendLog('log', args);
-                        console.warn = (...args) => sendLog('warn', args);
-                        console.error = (...args) => sendLog('error', args);
-                        self.onmessage = async (ev) => {
-                            try {
-                                const AsyncFunction = Object.getPrototypeOf(async function(){}).constructor;
-                                const fn = new AsyncFunction(ev.data.code);
-                                const result = await fn();
-                                if (result !== undefined) sendLog('log', ['↵ Return:', result]);
-                                self.postMessage({ type: 'done' });
-                            } catch (err) {
-                                sendLog('error', [err && err.stack ? err.stack : String(err)]);
-                                self.postMessage({ type: 'done' });
-                            }
-                        };
-                    \`;
-                    const blob = new Blob([workerSrc], { type: 'application/javascript' });
-                    workerUrl = URL.createObjectURL(blob);
-                    activeWorker = new Worker(workerUrl);
-                    activeWorker.onmessage = (wev) => {
-                        const msg = wev.data;
-                        if (!msg) return;
-                        if (msg.type === 'log') {
-                            emitLog(msg.level, msg.text);
-                        } else if (msg.type === 'done') {
-                            cleanupInner();
-                            postOut({ type: 'done' });
-                        }
-                    };
-                    activeWorker.onerror = (werr) => {
-                        cleanupInner();
-                        emitLog('error', (werr && werr.message) ? werr.message : 'Worker runtime error');
-                        postOut({ type: 'done' });
-                    };
-                    activeWorker.postMessage({ code: userCode });
-                } catch (workerErr) {
-                    cleanupInner();
-                    runDirect(userCode);
-                }
-            });
-            postOut({ type: 'ready' });
-        `;
-
-        iframe.srcdoc = '<!DOCTYPE html><html><head><meta charset="utf-8">' +
-            '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\' \'unsafe-eval\' blob:; worker-src blob:; connect-src \'none\'; img-src \'none\'; frame-src \'none\';">' +
-            '</head><body><script>' + innerScript.replace(/<\/script/gi, '<\\/script') + '<' + '/script></body></html>';
-
-        let watchdog = null;
-        const onMessage = (e) => {
-            if (e.source !== iframe.contentWindow || !e.data || e.data.token !== runToken) return;
-            const msg = e.data;
-            if (msg.type === 'ready') {
-                try {
-                    iframe.contentWindow.postMessage({ type: 'run', token: runToken, code }, '*');
-                } catch (err) {
-                    logs.push({ level: 'error', text: 'Sandbox launch failed: ' + err.message });
-                    runner.cleanup(false);
-                }
-            } else if (msg.type === 'log') {
-                if (logs.length < MAX_JS_LOGS) {
-                    logs.push({ level: msg.level, text: String(msg.text ?? '') });
-                } else if (!logTruncated) {
-                    logTruncated = true;
-                    logs.push({ level: 'warn', text: `[Output truncated at ${MAX_JS_LOGS} lines]` });
-                }
-            } else if (msg.type === 'done') {
-                runner.cleanup(false);
-            }
-        };
-
-        const runner = {
-            cleanup(superseded = false) {
-                if (settled) return;
-                settled = true;
-                if (watchdog) {
-                    clearTimeout(watchdog);
-                    watchdog = null;
-                }
-                window.removeEventListener('message', onMessage);
-                try {
-                    if (iframe.contentWindow) {
-                        iframe.contentWindow.postMessage({ type: 'terminate', token: runToken }, '*');
-                    }
-                } catch (e) {}
-                if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
-                if (activeJsWorker === runner) activeJsWorker = null;
-                if (superseded) {
-                    resolve({ logs: [{ level: 'warn', text: 'Execution superseded by new run.' }], execMs: 0 });
-                } else {
-                    resolve({ logs, execMs: Math.round(performance.now() - startTime) });
-                }
-            }
-        };
-
-        activeJsWorker = runner;
-        window.addEventListener('message', onMessage);
-        watchdog = setTimeout(() => {
-            logs.push({ level: 'error', text: `⏱️ Execution terminated: Exceeded ${timeoutMs / 1000}s sandbox timeout (infinite loop protection).` });
-            runner.cleanup(false);
-        }, timeoutMs);
-
-        document.body.appendChild(iframe);
-    });
-}
-
-// Isolated Python 3 WASM Sandbox (Opaque-origin iframe + Web Worker + 5s timeout)
-// Never runs Pyodide in the host window, preventing DOM/storage leaks and UI hangs.
-let activePythonSandbox = null;
-
-function runPythonInWasm(code, onStatus, timeoutMs = 5000, loadTimeoutMs = 30000) {
-    return new Promise((resolve) => {
-        if (activePythonSandbox) {
-            try { activePythonSandbox.cleanup(true); } catch (e) {}
-            activePythonSandbox = null;
-        }
-        const startTime = performance.now();
-        const logs = [];
-        const MAX_PY_LOGS = 400;
-        let logTruncated = false;
-        let settled = false;
-        const runToken = 'py_' + Math.random().toString(36).slice(2) + '_' + Date.now();
-
-        if (onStatus) onStatus('Booting isolated Python 3 WebAssembly sandbox (Pyodide)...');
-
-        const iframe = document.createElement('iframe');
-        iframe.setAttribute('sandbox', 'allow-scripts');
-        iframe.style.cssText = 'position:fixed;width:0;height:0;border:0;visibility:hidden;pointer-events:none;';
-
-        const pyodideBase = 'https://cdn.jsdelivr.net/pyodide/v0.25.0/full/';
-        const innerScript = `
-            const TOKEN = ${JSON.stringify(runToken)};
-            const PY_BASE = ${JSON.stringify(pyodideBase)};
-            const postOut = (payload) => {
-                try { window.parent.postMessage(Object.assign({ token: TOKEN }, payload), '*'); } catch (e) {}
-            };
-            let activeWorker = null;
-            let workerUrl = null;
-            const cleanupInner = () => {
-                if (activeWorker) { try { activeWorker.terminate(); } catch (e) {} activeWorker = null; }
-                if (workerUrl) { try { URL.revokeObjectURL(workerUrl); } catch (e) {} workerUrl = null; }
-            };
-            window.addEventListener('message', (e) => {
-                const data = e.data;
-                if (!data || data.token !== TOKEN) return;
-                if (data.type === 'terminate') { cleanupInner(); return; }
-                if (data.type !== 'run') return;
-
-                try {
-                    const workerSrc = \`
-                        const PY_BASE = \${JSON.stringify(PY_BASE)};
-                        let pyodide = null;
-                        self.onmessage = async (ev) => {
-                            try {
-                                importScripts(PY_BASE + 'pyodide.js');
-                                pyodide = await loadPyodide({ indexURL: PY_BASE });
-                                pyodide.setStdout({ batched: (s) => self.postMessage({ type: 'log', level: 'log', text: String(s) }) });
-                                pyodide.setStderr({ batched: (s) => self.postMessage({ type: 'log', level: 'error', text: String(s) }) });
-                                self.postMessage({ type: 'loaded' });
-                                const result = await pyodide.runPythonAsync(ev.data.code);
-                                if (result !== undefined && result !== null) {
-                                    self.postMessage({ type: 'log', level: 'log', text: '↵ Return: ' + String(result) });
-                                }
-                                self.postMessage({ type: 'done' });
-                            } catch (err) {
-                                self.postMessage({ type: 'log', level: 'error', text: (err && err.message) ? err.message : String(err) });
-                                self.postMessage({ type: 'done' });
-                            }
-                        };
-                    \`;
-                    const blob = new Blob([workerSrc], { type: 'application/javascript' });
-                    workerUrl = URL.createObjectURL(blob);
-                    activeWorker = new Worker(workerUrl);
-                    activeWorker.onmessage = (wev) => {
-                        const msg = wev.data;
-                        if (!msg) return;
-                        if (msg.type === 'loaded') {
-                            postOut({ type: 'loaded' });
-                        } else if (msg.type === 'log') {
-                            postOut({ type: 'log', level: msg.level, text: msg.text });
-                        } else if (msg.type === 'done') {
-                            cleanupInner();
-                            postOut({ type: 'done' });
-                        }
-                    };
-                    activeWorker.onerror = (werr) => {
-                        cleanupInner();
-                        postOut({ type: 'log', level: 'error', text: 'Failed to load Python runtime: ' + ((werr && werr.message) || 'Worker error') });
-                        postOut({ type: 'done' });
-                    };
-                    activeWorker.postMessage({ code: data.code });
-                } catch (err) {
-                    cleanupInner();
-                    postOut({ type: 'log', level: 'error', text: 'Failed to load Python runtime: ' + (err && err.message ? err.message : String(err)) });
-                    postOut({ type: 'done' });
-                }
-            });
-            postOut({ type: 'ready' });
-        `;
-
-        iframe.srcdoc = '<!DOCTYPE html><html><head><meta charset="utf-8">' +
-            '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\' \'unsafe-eval\' \'wasm-unsafe-eval\' blob: https://cdn.jsdelivr.net; worker-src blob:; connect-src https://cdn.jsdelivr.net;">' +
-            '</head><body><script>' + innerScript.replace(/<\/script/gi, '<\\/script') + '<' + '/script></body></html>';
-
-        let execWatchdog = null;
-        let loadWatchdog = null;
-
-        const runner = {
-            cleanup(superseded = false) {
-                if (settled) return;
-                settled = true;
-                if (execWatchdog) { clearTimeout(execWatchdog); execWatchdog = null; }
-                if (loadWatchdog) { clearTimeout(loadWatchdog); loadWatchdog = null; }
-                window.removeEventListener('message', onMessage);
-                try {
-                    if (iframe.contentWindow) {
-                        iframe.contentWindow.postMessage({ type: 'terminate', token: runToken }, '*');
-                    }
-                } catch (e) {}
-                if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
-                if (activePythonSandbox === runner) activePythonSandbox = null;
-                if (superseded) {
-                    resolve({ logs: [{ level: 'warn', text: 'Execution superseded by new run.' }], execMs: 0 });
-                } else {
-                    resolve({ logs, execMs: Math.round(performance.now() - startTime) });
-                }
-            }
-        };
-
-        const onMessage = (e) => {
-            if (e.source !== iframe.contentWindow || !e.data || e.data.token !== runToken) return;
-            const msg = e.data;
-            if (msg.type === 'ready') {
-                try {
-                    iframe.contentWindow.postMessage({ type: 'run', token: runToken, code }, '*');
-                } catch (err) {
-                    logs.push({ level: 'error', text: 'Failed to load Python runtime: ' + err.message });
-                    runner.cleanup(false);
-                }
-            } else if (msg.type === 'loaded') {
-                if (loadWatchdog) { clearTimeout(loadWatchdog); loadWatchdog = null; }
-                // Start the 5s execution timeout strictly AFTER Pyodide finishes loading!
-                execWatchdog = setTimeout(() => {
-                    logs.push({ level: 'error', text: `⏱️ Execution terminated: Exceeded the ${Math.round(timeoutMs / 1000)}s sandbox timeout (infinite loop protection).` });
-                    runner.cleanup(false);
-                }, timeoutMs);
-            } else if (msg.type === 'log') {
-                if (logs.length < MAX_PY_LOGS) {
-                    logs.push({ level: msg.level || 'log', text: String(msg.text ?? '') });
-                } else if (!logTruncated) {
-                    logTruncated = true;
-                    logs.push({ level: 'warn', text: `[Output truncated at ${MAX_PY_LOGS} lines]` });
-                }
-            } else if (msg.type === 'done') {
-                runner.cleanup(false);
-            }
-        };
-
-        activePythonSandbox = runner;
-        window.addEventListener('message', onMessage);
-        loadWatchdog = setTimeout(() => {
-            logs.push({ level: 'error', text: 'Python runtime load timed out. Check internet connection and retry.' });
-            runner.cleanup(false);
-        }, loadTimeoutMs);
-
-        document.body.appendChild(iframe);
-    });
-}
-
-async function runActivePadCode() {
-    if (typeof getActivePadFile !== 'function') return;
-    const activeFile = getActivePadFile();
-    const code = padEditor ? padEditor.value : (activeFile ? activeFile.content : '');
-    const fileName = (activeFile && activeFile.name) ? activeFile.name : 'main.js';
-    const lower = fileName.toLowerCase();
-
-    if (padConsoleDrawer) padConsoleDrawer.classList.remove('hidden');
-
-    // Detect language from extension or shebang/heuristics
-    const isExplicitJs = /\.(m?js|cjs|ts|jsx|tsx)$/i.test(lower);
-    const isPython = lower.endsWith('.py') || (!isExplicitJs && (code.trim().startsWith('#!/usr/bin/env python') || /^def\s+\w+\s*\(|^import\s+\w+|^from\s+\w+\s+import/m.test(code)));
-    const isHtml = lower.endsWith('.html') || lower.endsWith('.htm');
-
-    if (isHtml) {
-        if (padConsoleRuntimeBadge) padConsoleRuntimeBadge.textContent = 'HTML SANDBOX';
-        appendPadConsoleLine(`Rendering live HTML preview for ${fileName}...`, 'system');
-        if (padPreviewPane) {
-            padPreviewMode = true;
-            padPreviewPane.classList.remove('hidden');
-            if (btnPadPreview) {
-                btnPadPreview.style.background = 'rgba(0, 240, 255, 0.25)';
-                btnPadPreview.style.boxShadow = '0 0 10px rgba(0, 240, 255, 0.35)';
-            }
-            padPreviewPane.innerHTML = '';
-            const iframe = document.createElement('iframe');
-            iframe.setAttribute('sandbox', 'allow-scripts');
-            iframe.style.cssText = 'width:100%; height:100%; border:none; background:#fff; border-radius:4px;';
-            iframe.srcdoc = code;
-            padPreviewPane.appendChild(iframe);
-        }
-        return;
-    }
-
-    if (isPython) {
-        if (padConsoleRuntimeBadge) padConsoleRuntimeBadge.textContent = 'PYTHON 3 WASM';
-        appendPadConsoleLine(`▶ Running ${fileName} in Python 3 WASM...`, 'system');
-        const { logs, execMs } = await runPythonInWasm(code, (statusMsg) => {
-            appendPadConsoleLine(statusMsg, 'system');
-        });
-        if (padConsoleExecTime) padConsoleExecTime.textContent = `(${execMs}ms)`;
-        if (logs.length === 0) {
-            appendPadConsoleLine('✓ Execution finished (no stdout output).', 'system');
-        } else {
-            logs.forEach(item => appendPadConsoleLine(item.text, item.level));
-        }
-        broadcastPadCodeOutput(fileName, 'PYTHON 3 WASM', logs.length ? logs : [{ level: 'log', text: '(Completed with no output)' }], execMs);
-    } else {
-        if (padConsoleRuntimeBadge) padConsoleRuntimeBadge.textContent = 'JS WORKER SANDBOX';
-        appendPadConsoleLine(`▶ Running ${fileName} in isolated JS Web Worker...`, 'system');
-        const { logs, execMs } = await runJavaScriptInWorker(code, 5000);
-        if (padConsoleExecTime) padConsoleExecTime.textContent = `(${execMs}ms)`;
-        if (logs.length === 0) {
-            appendPadConsoleLine('✓ Execution finished (no console output).', 'system');
-        } else {
-            logs.forEach(item => appendPadConsoleLine(item.text, item.level));
-        }
-        broadcastPadCodeOutput(fileName, 'JS WORKER', logs.length ? logs : [{ level: 'log', text: '(Completed with no output)' }], execMs);
-    }
-}
-
-if (btnPadRun) {
-    btnPadRun.addEventListener('click', () => runActivePadCode());
-}
-if (btnPadConsoleClear) {
-    btnPadConsoleClear.addEventListener('click', () => {
-        if (padConsoleOutput) padConsoleOutput.innerHTML = '';
-    });
-}
-if (btnPadConsoleClose) {
-    btnPadConsoleClose.addEventListener('click', () => {
-        if (padConsoleDrawer) padConsoleDrawer.classList.add('hidden');
-    });
-}
-if (padEditor) {
-    padEditor.addEventListener('keydown', (e) => {
-        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-            e.preventDefault();
-            runActivePadCode();
-        }
-    });
-}
-
-async function executeCliCodeSnippet(lang, code) {
-    if (lang === 'py') {
-        printCli('⚡ Executing Python 3 (Pyodide WASM)...', 'var(--neon-blue)');
-        const { logs, execMs } = await runPythonInWasm(code, (msg) => printCli('  ' + msg, 'var(--text-muted)'));
-        logs.forEach(l => printCli('  ' + l.text, l.level === 'error' ? 'var(--neon-red)' : 'var(--neon-green)'));
-        printCli(`✓ Done in ${execMs}ms`, 'var(--text-muted)');
-    } else {
-        printCli('⚡ Executing JavaScript (Isolated Web Worker)...', 'var(--neon-blue)');
-        const { logs, execMs } = await runJavaScriptInWorker(code, 5000);
-        logs.forEach(l => printCli('  ' + l.text, l.level === 'error' ? 'var(--neon-red)' : 'var(--neon-green)'));
-        printCli(`✓ Done in ${execMs}ms`, 'var(--text-muted)');
-    }
-}
-
-async function executeCliFile(targetName) {
-    // 1. Check QuickPad tabs first
-    if (typeof nativePadState !== 'undefined' && Array.isArray(nativePadState.files)) {
-        const padFile = nativePadState.files.find(f => f.name.toLowerCase() === targetName.toLowerCase() || f.id === targetName);
-        if (padFile) {
-            const isPy = padFile.name.toLowerCase().endsWith('.py');
-            await executeCliCodeSnippet(isPy ? 'py' : 'js', padFile.content || '');
-            return;
-        }
-    }
-    // 2. Check Host VFS if Host
-    if (isHost && vfs) {
-        const curDir = vfs.findNode(cliCurrentDirId) || vfs.root;
-        const match = (curDir.children || []).find(n => n.type === 'file' && (n.name.toLowerCase() === targetName.toLowerCase() || n.id === targetName)) || vfs.findNode(targetName);
-        if (match && match.type === 'file') {
-            const blob = await getDecryptedFileObj(match);
-            const text = await blob.text();
-            const isPy = match.name.toLowerCase().endsWith('.py');
-            await executeCliCodeSnippet(isPy ? 'py' : 'js', text);
-            return;
-        }
-    }
-    printCli(`File "${targetName}" not found in QuickPad or current directory.`, 'var(--neon-red)');
-}
-
-
-// =========================================================================
-// FEATURE 2: P2P WATCH PARTY (SYNCHRONIZED MEDIA THEATER & LIVE REACTIONS)
-// =========================================================================
-
-const ctxWatchParty = document.getElementById('ctx-watch-party');
-const btnWatchPartyToggle = document.getElementById('btn-watch-party-toggle');
-const watchPartyBar = document.getElementById('watch-party-bar');
-const watchPartySyncStatus = document.getElementById('watch-party-sync-status');
-const btnWpResync = document.getElementById('btn-wp-resync');
-const watchPartyReactionsLayer = document.getElementById('watch-party-reactions-layer');
-const watchPartyEmojiBar = document.getElementById('watch-party-emoji-bar');
-
-let isWatchPartyActive = false;
-let watchPartyFileId = null;
-let _wpSuppressEvents = false;
-let _wpSuppressTimer = null;
-let pendingWatchPartySync = null;
-
-function setWatchPartyUIActive(active, statusText = 'Synced across swarm') {
-    isWatchPartyActive = !!active;
-    if (watchPartyBar) watchPartyBar.classList.toggle('hidden', !active);
-    if (watchPartyEmojiBar) watchPartyEmojiBar.classList.toggle('hidden', !active);
-    if (watchPartySyncStatus && statusText) watchPartySyncStatus.textContent = statusText;
-    if (btnWatchPartyToggle) {
-        btnWatchPartyToggle.innerHTML = active ? '<span>🍿 PARTY LIVE</span>' : '<span>🍿 WATCH PARTY</span>';
-        btnWatchPartyToggle.style.background = active ? 'rgba(255, 0, 127, 0.3)' : 'rgba(255, 0, 127, 0.14)';
-        btnWatchPartyToggle.style.boxShadow = active ? '0 0 14px rgba(255, 0, 127, 0.5)' : 'none';
-    }
-}
-
-function getActiveMediaPlayerElement() {
-    if (!mediaContainer) return null;
-    return mediaContainer.querySelector('video, audio');
-}
-
-function broadcastWatchPartyPacket(packet) {
-    if (isHost) {
-        const wpNode = (packet && packet.fileId && typeof vfs !== 'undefined' && vfs)
-            ? vfs.findNode(packet.fileId)
-            : null;
-        connections.forEach(c => {
-            if (c.open && c.isAuthenticated && (!wpNode || isNodeAuthorizedForConnection(wpNode, c))) {
-                safeSend(c, packet);
-            }
-        });
-    } else if (hostConnection && hostConnection.open) {
-        safeSend(hostConnection, packet);
-    }
-}
-
-function bindWatchPartyMediaEvents(mediaEl) {
-    if (!mediaEl || mediaEl._wpBound) return;
-    mediaEl._wpBound = true;
-
-    const sendSyncState = (action) => {
-        if (!isWatchPartyActive || _wpSuppressEvents || !watchPartyFileId) return;
-        const senderName = (typeof getMyAlias === 'function') ? getMyAlias() : (isHost ? 'Host' : guestAlias);
-        broadcastWatchPartyPacket({
-            type: 'WATCH_PARTY_SYNC',
-            fileId: watchPartyFileId,
-            action,
-            currentTime: mediaEl.currentTime || 0,
-            paused: mediaEl.paused,
-            playbackRate: mediaEl.playbackRate || 1,
-            sender: senderName
-        });
-        if (watchPartySyncStatus) {
-            watchPartySyncStatus.textContent = `You ${action} @ ${ formatDurationTime(mediaEl.currentTime || 0) }`;
-        }
-    };
-
-    mediaEl.addEventListener('play', () => sendSyncState('played'));
-    mediaEl.addEventListener('pause', () => sendSyncState('paused'));
-    mediaEl.addEventListener('seeked', () => sendSyncState('seeked'));
-    mediaEl.addEventListener('ratechange', () => sendSyncState('changed speed'));
-}
-
-function formatDurationTime(seconds) {
-    const s = Math.max(0, Math.floor(seconds || 0));
-    const mins = Math.floor(s / 60);
-    const secs = s % 60;
-    return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
-}
-
-function applyPendingWatchPartyState(mediaEl) {
-    if (!mediaEl || !pendingWatchPartySync) return;
-    const st = pendingWatchPartySync;
-    pendingWatchPartySync = null;
-    _wpSuppressEvents = true;
-    if (_wpSuppressTimer) clearTimeout(_wpSuppressTimer);
-    try {
-        if (typeof st.currentTime === 'number' && !isNaN(st.currentTime)) {
-            mediaEl.currentTime = st.currentTime;
-        }
-        if (typeof st.playbackRate === 'number') {
-            mediaEl.playbackRate = st.playbackRate;
-        }
-        if (st.paused) {
-            mediaEl.pause();
-        } else {
-            mediaEl.play().catch(e => console.log("Watch Party autoplay awaiting user interaction:", e));
-        }
-    } catch (e) {}
-    _wpSuppressTimer = setTimeout(() => { _wpSuppressEvents = false; }, 350);
-}
-
-async function startWatchPartyForNode(node) {
-    if (!node || node.type !== 'file') return;
-    // A Watch Party broadcasts the filename and streams the bytes to every peer,
-    // so a Dead Drop file cannot be shared this way.
-    if (isNodeConcealed(node)) {
-        showToast('Watch Party is unavailable for Dead Drop files.');
-        return;
-    }
-    watchPartyFileId = node.id;
-    currentMediaNodeMeta = { id: node.id, name: node.name, mime: node.mime, size: node.size };
-
-    if (isHost) {
-        try {
-            const decryptedObj = await getDecryptedFileObj(node);
-            revokeActiveMediaModalUrls();
-            const url = URL.createObjectURL(decryptedObj);
-            mediaModal.classList.remove('hidden');
-            mediaTitle.innerText = node.name;
-            mediaContainer.innerHTML = '';
-            const bufferContainer = document.getElementById('stream-buffer-container');
-            if (bufferContainer) bufferContainer.classList.add('hidden');
-            if (btnDownloadMedia) {
-                btnDownloadMedia.href = url;
-                btnDownloadMedia.download = node.name;
-                btnDownloadMedia.style.display = 'block';
-            }
-            const lowerName = (node.name || '').toLowerCase();
-            if ((node.mime && node.mime.startsWith('video/')) || /\.(mp4|webm|ogg|mov|mkv)$/i.test(lowerName)) {
-                mediaContainer.innerHTML = `<video id="active-stream-media" src="${url}" controls autoplay playsinline style="width:100%; max-height:70vh; display:block; background:#000;"></video>`;
-            } else {
-                mediaContainer.innerHTML = `<div style="padding: 2rem; text-align: center;"><div style="font-family: var(--font-mono); color: #ff007f; margin-bottom: 1rem;">🍿 P2P WATCH PARTY AUDIO</div><audio id="active-stream-media" src="${url}" controls autoplay style="width:100%;"></audio></div>`;
-            }
-            const mediaEl = getActiveMediaPlayerElement();
-            if (mediaEl) bindWatchPartyMediaEvents(mediaEl);
-        } catch (e) {
-            cyberAlert("Failed to open media for Watch Party: " + e.message, "WATCH PARTY ERROR", true);
-            return;
-        }
-    } else {
-        await startMediaStream(node.id, node.name, node.mime || 'video/mp4', node.size || 0);
-    }
-
-    setWatchPartyUIActive(true, 'Broadcasting Watch Party to swarm...');
-    const senderName = (typeof getMyAlias === 'function') ? getMyAlias() : (isHost ? 'Host' : guestAlias);
-    const mediaEl = getActiveMediaPlayerElement();
-    broadcastWatchPartyPacket({
-        type: 'WATCH_PARTY_START',
-        fileId: node.id,
-        fileName: node.name,
-        fileMime: node.mime || 'video/mp4',
-        fileSize: node.size || 0,
-        currentTime: mediaEl ? (mediaEl.currentTime || 0) : 0,
-        paused: mediaEl ? mediaEl.paused : false,
-        playbackRate: mediaEl ? (mediaEl.playbackRate || 1) : 1,
-        starterName: senderName
-    });
-    showToast(`🍿 Watch Party started for "${node.name}"!`, 'success');
-}
-
-function spawnWatchPartyReaction(emoji, senderName) {
-    if (!watchPartyReactionsLayer) return;
-    const el = document.createElement('div');
-    el.className = 'wp-floating-emoji';
-    const leftPct = 12 + Math.floor(Math.random() * 76);
-    el.style.left = `${leftPct}%`;
-    const glyphSpan = document.createElement('span');
-    glyphSpan.className = 'wp-emoji-glyph';
-    glyphSpan.textContent = String(emoji || '🍿').slice(0, 8);
-    const senderSpan = document.createElement('span');
-    senderSpan.className = 'wp-emoji-sender';
-    senderSpan.textContent = String(senderName || 'Peer').slice(0, 32);
-    el.appendChild(glyphSpan);
-    el.appendChild(senderSpan);
-    watchPartyReactionsLayer.appendChild(el);
-    setTimeout(() => {
-        if (el.parentNode) el.parentNode.removeChild(el);
-    }, 2700);
-}
-
-async function handleIncomingWatchPartyMessage(data, conn = null) {
-    if (!data) return;
-    // A guest may only start/sync a party for a file it is authorized to read.
-    // The host must enforce this before decrypting or announcing the filename.
-    if (isHost && conn && (data.type === 'WATCH_PARTY_START' || data.type === 'WATCH_PARTY_SYNC')) {
-        const targetId = data.fileId || watchPartyFileId;
-        const requestedNode = targetId ? vfs.findNode(targetId) : null;
-        if (!requestedNode || requestedNode.type !== 'file' || !isNodeAuthorizedForConnection(requestedNode, conn)) {
-            if (data.type === 'WATCH_PARTY_START') {
-                showToast('Watch Party denied: file is locked or unauthorized.', 'warning');
-            }
-            return;
-        }
-    }
-    if (data.type === 'WATCH_PARTY_REACT') {
-        if (!mediaModal.classList.contains('hidden')) {
-            spawnWatchPartyReaction(data.emoji || '🍿', data.sender || 'Peer');
-        }
-        return;
-    }
-
-    if (data.type === 'WATCH_PARTY_START') {
-        const starter = data.starterName || 'Peer';
-        const fileName = data.fileName || 'Media Stream';
-        showToast(`🍿 ${starter} started a Watch Party: "${fileName}"!`, 'info');
-
-        const alreadyWatchingSame = !mediaModal.classList.contains('hidden') && watchPartyFileId === data.fileId;
-        if (!alreadyWatchingSame) {
-            const join = await cyberConfirm(`🍿 ${starter} invited the swarm to a synchronized Watch Party for "${fileName}". Join theater now?`, 'P2P WATCH PARTY');
-            if (!join) return;
-        }
-
-        watchPartyFileId = data.fileId;
-        pendingWatchPartySync = {
-            currentTime: data.currentTime || 0,
-            paused: !!data.paused,
-            playbackRate: data.playbackRate || 1
-        };
-        setWatchPartyUIActive(true, `Synced with ${starter}`);
-
-        if (isHost) {
-            const node = vfs.findNode(data.fileId);
-            if (node && node.type === 'file' && isNodeAuthorizedForConnection(node, conn)) {
-                try {
-                    const decryptedObj = await getDecryptedFileObj(node);
-                    revokeActiveMediaModalUrls();
-                    const url = URL.createObjectURL(decryptedObj);
-                    currentMediaNodeMeta = { id: node.id, name: node.name, mime: node.mime, size: node.size };
-                    mediaModal.classList.remove('hidden');
-                    mediaTitle.innerText = node.name;
-                    mediaContainer.innerHTML = '';
-                    const bufferContainer = document.getElementById('stream-buffer-container');
-                    if (bufferContainer) bufferContainer.classList.add('hidden');
-                    if (btnDownloadMedia) {
-                        btnDownloadMedia.href = url;
-                        btnDownloadMedia.download = node.name;
-                        btnDownloadMedia.style.display = 'block';
-                    }
-                    const lowerName = (node.name || '').toLowerCase();
-                    if ((node.mime && node.mime.startsWith('video/')) || /\.(mp4|webm|ogg|mov|mkv)$/i.test(lowerName)) {
-                        mediaContainer.innerHTML = `<video id="active-stream-media" src="${url}" controls autoplay playsinline style="width:100%; max-height:70vh; display:block; background:#000;"></video>`;
-                    } else {
-                        mediaContainer.innerHTML = `<div style="padding: 2rem; text-align: center;"><audio id="active-stream-media" src="${url}" controls autoplay style="width:100%;"></audio></div>`;
-                    }
-                    const mediaEl = getActiveMediaPlayerElement();
-                    if (mediaEl) {
-                        bindWatchPartyMediaEvents(mediaEl);
-                        mediaEl.onloadedmetadata = () => applyPendingWatchPartyState(mediaEl);
-                    }
-                } catch (e) {
-                    showToast('Watch Party could not open media: ' + e.message, 'error');
-                }
-            }
-        } else {
-            await startMediaStream(data.fileId, data.fileName, data.fileMime, data.fileSize);
-            setWatchPartyUIActive(true, `Synced with ${starter}`);
-        }
-        return;
-    }
-
-    if (data.type === 'WATCH_PARTY_SYNC') {
-        if (mediaModal.classList.contains('hidden')) return;
-        if (watchPartyFileId && data.fileId && watchPartyFileId !== data.fileId) return;
-        watchPartyFileId = data.fileId || watchPartyFileId;
-        if (!isWatchPartyActive) setWatchPartyUIActive(true);
-
-        const mediaEl = getActiveMediaPlayerElement();
-        if (!mediaEl) {
-            pendingWatchPartySync = data;
-            return;
-        }
-        bindWatchPartyMediaEvents(mediaEl);
-        _wpSuppressEvents = true;
-        if (_wpSuppressTimer) clearTimeout(_wpSuppressTimer);
-
-        try {
-            if (typeof data.currentTime === 'number' && Math.abs((mediaEl.currentTime || 0) - data.currentTime) > 0.65) {
-                mediaEl.currentTime = data.currentTime;
-            }
-            if (typeof data.playbackRate === 'number' && mediaEl.playbackRate !== data.playbackRate) {
-                mediaEl.playbackRate = data.playbackRate;
-            }
-            if (data.paused && !mediaEl.paused) {
-                mediaEl.pause();
-            } else if (!data.paused && mediaEl.paused) {
-                mediaEl.play().catch(e => console.log("Watch Party sync play blocked by browser:", e));
-            }
-        } catch (e) {}
-
-        if (watchPartySyncStatus) {
-            watchPartySyncStatus.textContent = `${data.sender || 'Peer'} ${data.action || 'synced'} @ ${formatDurationTime(data.currentTime || 0)}`;
-        }
-        _wpSuppressTimer = setTimeout(() => { _wpSuppressEvents = false; }, 350);
-    }
-}
-
-if (ctxWatchParty) {
-    ctxWatchParty.addEventListener('click', async () => {
-        closeContextMenu();
-        if (!contextTargetId) return;
-        const node = isHost ? vfs.findNode(contextTargetId) : findClientNode(clientVFS, contextTargetId);
-        if (node && node.type === 'file') {
-            await startWatchPartyForNode(node);
-        }
-    });
-}
-
-if (btnWatchPartyToggle) {
-    btnWatchPartyToggle.addEventListener('click', () => {
-        if (isWatchPartyActive) {
-            setWatchPartyUIActive(false);
-            showToast('Left Watch Party sync mode (playing locally).', 'info');
-            return;
-        }
-        const mediaEl = getActiveMediaPlayerElement();
-        if (mediaEl) bindWatchPartyMediaEvents(mediaEl);
-        const nodeId = (currentMediaNodeMeta && currentMediaNodeMeta.id) || activePreviewFileId || 'live_media';
-        const nodeName = (currentMediaNodeMeta && currentMediaNodeMeta.name) || (mediaTitle ? mediaTitle.innerText : 'Media');
-        const nodeMime = (currentMediaNodeMeta && currentMediaNodeMeta.mime) || 'video/mp4';
-        const nodeSize = (currentMediaNodeMeta && currentMediaNodeMeta.size) || 0;
-        // Never broadcast a filename or stream that belongs to a Dead Drop.
-        if (isHost) {
-            const wpNode = vfs.findNode(nodeId);
-            if (wpNode && isNodeConcealed(wpNode)) {
-                showToast('Watch Party is unavailable for Dead Drop files.');
-                return;
-            }
-        }
-        watchPartyFileId = nodeId;
-        setWatchPartyUIActive(true, 'Synced across swarm');
-        const senderName = (typeof getMyAlias === 'function') ? getMyAlias() : (isHost ? 'Host' : guestAlias);
-        broadcastWatchPartyPacket({
-            type: 'WATCH_PARTY_START',
-            fileId: nodeId,
-            fileName: nodeName,
-            fileMime: nodeMime,
-            fileSize: nodeSize,
-            currentTime: mediaEl ? (mediaEl.currentTime || 0) : 0,
-            paused: mediaEl ? mediaEl.paused : false,
-            playbackRate: mediaEl ? (mediaEl.playbackRate || 1) : 1,
-            starterName: senderName
-        });
-        showToast('🍿 Watch Party broadcast sent to all peers!', 'success');
-    });
-}
-
-if (btnWpResync) {
-    btnWpResync.addEventListener('click', () => {
-        const mediaEl = getActiveMediaPlayerElement();
-        if (!mediaEl || !watchPartyFileId) return;
-        const senderName = (typeof getMyAlias === 'function') ? getMyAlias() : (isHost ? 'Host' : guestAlias);
-        broadcastWatchPartyPacket({
-            type: 'WATCH_PARTY_SYNC',
-            fileId: watchPartyFileId,
-            action: 'force-synced',
-            currentTime: mediaEl.currentTime || 0,
-            paused: mediaEl.paused,
-            playbackRate: mediaEl.playbackRate || 1,
-            sender: senderName
-        });
-        showToast('⚡ Broadcasted current playback timestamp to all peers!', 'info');
-    });
-}
-
-document.querySelectorAll('.wp-emoji-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-        const emoji = btn.getAttribute('data-emoji') || '🍿';
-        const senderName = (typeof getMyAlias === 'function') ? getMyAlias() : (isHost ? 'Host' : guestAlias);
-        spawnWatchPartyReaction(emoji, senderName);
-        broadcastWatchPartyPacket({
-            type: 'WATCH_PARTY_REACT',
-            emoji,
-            sender: senderName
-        });
-    });
-});
-
-
-// =========================================================================
-// FEATURE 4: P2P COLLABORATIVE CYBERBOARD (KANBAN & DATA TABLES)
-// =========================================================================
-
-const cyberboardModal = document.getElementById('cyberboard-modal');
-const btnCyberboardHeader = document.getElementById('btn-cyberboard-header');
-const btnCyberboardHost = document.getElementById('btn-cyberboard-host');
-const btnCyberboardClient = document.getElementById('btn-cyberboard-client');
-const btnCloseCyberboard = document.getElementById('btn-close-cyberboard');
-const btnCbViewKanban = document.getElementById('btn-cb-view-kanban');
-const btnCbViewTable = document.getElementById('btn-cb-view-table');
-const cbKanbanView = document.getElementById('cb-kanban-view');
-const cbTableView = document.getElementById('cb-table-view');
-const cbTableBody = document.getElementById('cb-table-body');
-const cbSearchInput = document.getElementById('cb-search-input');
-const btnCbNewCard = document.getElementById('btn-cb-new-card');
-const btnCbExportJson = document.getElementById('btn-cb-export-json');
-const btnCbExportCsv = document.getElementById('btn-cb-export-csv');
-const btnCbImport = document.getElementById('btn-cb-import');
-const cbImportInput = document.getElementById('cb-import-input');
-const btnCbClear = document.getElementById('btn-cb-clear');
-const cbStatsText = document.getElementById('cb-stats-text');
-
-// CyberBoard Host Guest Access Controls
-const cbHostControls = document.getElementById('cb-host-controls');
-const btnCbPermissions = document.getElementById('btn-cb-permissions');
-const cbPermCount = document.getElementById('cb-perm-count');
-const cbPermissionsPopover = document.getElementById('cb-permissions-popover');
-const btnCbAllowAll = document.getElementById('btn-cb-allow-all');
-const btnCbRevokeAll = document.getElementById('btn-cb-revoke-all');
-const cbGuestList = document.getElementById('cb-guest-list');
-
-// Card Editor Modal Elements
-const cbCardModal = document.getElementById('cb-card-modal');
-const cbCardIdInput = document.getElementById('cb-card-id');
-const cbCardTitleInput = document.getElementById('cb-card-title');
-const cbCardDescInput = document.getElementById('cb-card-desc');
-const cbCardColumnSelect = document.getElementById('cb-card-column');
-const cbCardPrioritySelect = document.getElementById('cb-card-priority');
-const cbCardAssigneeInput = document.getElementById('cb-card-assignee');
-const cbCardTagsInput = document.getElementById('cb-card-tags');
-const btnCbCardSave = document.getElementById('btn-cb-card-save');
-const btnCbCardDelete = document.getElementById('btn-cb-card-delete');
-const btnCbCardCancel = document.getElementById('btn-cb-card-cancel');
-
-const CYBERBOARD_STORAGE_KEY = 'localcast_cyberboard_v2';
-let cyberboardViewMode = 'kanban'; // 'kanban' | 'table'
-let draggedCbCardId = null;
-
-function getDefaultCyberboardCards() {
-    return [];
-}
-
-let cyberboardState = {
-    cards: getDefaultCyberboardCards(),
-    rev: 1
-};
-
-function loadCyberboardState() {
-    try {
-        // Purge legacy v1 storage that contained test starter cards
-        localStorage.removeItem('localcast_cyberboard_v1');
-        const raw = localStorage.getItem(CYBERBOARD_STORAGE_KEY);
-        if (raw) {
-            const parsed = JSON.parse(raw);
-            if (parsed && Array.isArray(parsed.cards)) {
-                const legacyStarterIds = new Set(['cb_1', 'cb_2', 'cb_3', 'cb_4']);
-                parsed.cards = parsed.cards.filter(c => c && !legacyStarterIds.has(c.id));
-                cyberboardState = parsed;
-            }
-        }
-    } catch (e) {
-        console.warn('Failed to load CyberBoard state:', e);
-    }
-}
-loadCyberboardState();
-
-function saveCyberboardState() {
-    if (typeof isHost !== 'undefined' && !isHost) return;
-    try {
-        localStorage.setItem(CYBERBOARD_STORAGE_KEY, JSON.stringify(cyberboardState));
-    } catch (e) {}
-}
-
-function sendCyberboardFullSync(conn) {
-    if (!conn || !conn.open) return;
-    safeSend(conn, {
-        type: 'CYBERBOARD_SYNC',
-        cards: cyberboardState.cards,
-        rev: cyberboardState.rev
-    });
-}
-
-function broadcastCyberboardUpdate() {
-    cyberboardState.rev = (cyberboardState.rev || 0) + 1;
-    saveCyberboardState();
-    const packet = {
-        type: 'CYBERBOARD_UPDATE',
-        cards: cyberboardState.cards,
-        rev: cyberboardState.rev
-    };
-    if (isHost) {
-        connections.forEach(c => {
-            if (c.open && c.isAuthenticated && c.permissions && c.permissions.cyberboard) {
-                safeSend(c, packet);
-            }
-        });
-    } else if (hostConnection && hostConnection.open) {
-        safeSend(hostConnection, packet);
-    }
-}
-
-function normalizeCyberboardCard(c, idx = 0) {
-    if (!c || typeof c !== 'object') return null;
-    const validCols = ['todo', 'inprogress', 'review', 'done'];
-    const validPrios = ['HIGH', 'MED', 'LOW'];
-    const col = String(c.column || 'todo').trim().toLowerCase();
-    const prio = String(c.priority || 'MED').trim().toUpperCase();
-    const rawTags = Array.isArray(c.tags) ? c.tags : (typeof c.tags === 'string' ? c.tags.split(/[,;]/) : []);
-    return {
-        id: String(c.id || ('cb_' + Date.now() + '_' + idx)),
-        title: String(c.title || 'Untitled Task'),
-        desc: String(c.desc || ''),
-        column: validCols.includes(col) ? col : 'todo',
-        priority: validPrios.includes(prio) ? prio : 'MED',
-        assignee: String(c.assignee || ''),
-        tags: rawTags.map(t => String(t).trim()).filter(Boolean),
-        updatedAt: Number(c.updatedAt) || Date.now()
-    };
-}
-
-function handleRemoteCyberboardUpdate(data) {
-    if (!data || !Array.isArray(data.cards)) return;
-    cyberboardState.cards = data.cards.map((c, i) => normalizeCyberboardCard(c, i)).filter(Boolean);
-    cyberboardState.rev = data.rev || (cyberboardState.rev + 1);
-    saveCyberboardState();
-    renderCyberboard();
-}
-
-function renderCyberboard() {
-    const query = (cbSearchInput ? cbSearchInput.value : '').trim().toLowerCase();
-    const filtered = cyberboardState.cards.filter(card => {
-        if (!query) return true;
-        const hay = `${card.title || ''} ${card.desc || ''} ${card.assignee || ''} ${(card.tags || []).join(' ')} ${card.priority || ''}`.toLowerCase();
-        return hay.includes(query);
-    });
-
-    const cols = ['todo', 'inprogress', 'review', 'done'];
-    cols.forEach((col, colIdx) => {
-        const container = document.getElementById(`cb-cards-${col}`);
-        const countBadge = document.getElementById(`cb-count-${col}`);
-        const colCards = filtered.filter(c => c.column === col);
-        if (countBadge) countBadge.textContent = String(colCards.length);
-        if (!container) return;
-        container.innerHTML = '';
-
-        if (colCards.length === 0) {
-            const emptyEl = document.createElement('div');
-            emptyEl.className = 'cb-empty-col';
-            emptyEl.innerHTML = query
-                ? `<span>No matching tasks</span>`
-                : `<span>No tasks yet</span><small>Tap <b>+</b> to add task</small>`;
-            if (!query) {
-                emptyEl.addEventListener('click', () => openCbCardEditor(null, col));
-            }
-            container.appendChild(emptyEl);
-            return;
-        }
-
-        colCards.forEach(card => {
-            const cardEl = document.createElement('div');
-            cardEl.className = 'cb-card';
-            cardEl.draggable = true;
-            cardEl.dataset.id = card.id;
-
-            const rawPrio = String(card.priority || 'MED').trim().toUpperCase();
-            const prio = ['HIGH', 'MED', 'LOW'].includes(rawPrio) ? rawPrio : 'MED';
-            const tagsHtml = (card.tags || []).filter(Boolean).map(t => `<span class="cb-tag-chip">#${escapeHtmlSafe(t)}</span>`).join('');
-            const assigneeHtml = card.assignee ? `<span class="cb-assignee-pill">${escapeHtmlSafe(card.assignee)}</span>` : '';
-            const prevCol = colIdx > 0 ? cols[colIdx - 1] : null;
-            const nextCol = colIdx < cols.length - 1 ? cols[colIdx + 1] : null;
-
-            cardEl.innerHTML = `
-                <div class="cb-card-top">
-                    <span class="cb-priority-badge cb-priority-${prio}">${prio}</span>
-                    ${assigneeHtml}
-                </div>
-                <div class="cb-card-title">${escapeHtmlSafe(card.title || 'Untitled Task')}</div>
-                ${card.desc ? `<div class="cb-card-desc">${escapeHtmlSafe(card.desc)}</div>` : ''}
-                <div class="cb-card-meta">
-                    <div class="cb-card-tags-wrap">${tagsHtml}</div>
-                    <div class="cb-card-move-btns">
-                        ${prevCol ? `<button type="button" class="cb-step-btn cb-step-prev" title="Move to previous column">◀</button>` : ''}
-                        ${nextCol ? `<button type="button" class="cb-step-btn cb-step-next" title="Move to next column">▶</button>` : ''}
-                    </div>
-                </div>
-            `;
-
-            const prevBtn = cardEl.querySelector('.cb-step-prev');
-            const nextBtn = cardEl.querySelector('.cb-step-next');
-            if (prevBtn && prevCol) {
-                prevBtn.addEventListener('click', (e) => {
-                    e.stopPropagation();
-                    card.column = prevCol;
-                    card.updatedAt = Date.now();
-                    renderCyberboard();
-                    broadcastCyberboardUpdate();
-                });
-            }
-            if (nextBtn && nextCol) {
-                nextBtn.addEventListener('click', (e) => {
-                    e.stopPropagation();
-                    card.column = nextCol;
-                    card.updatedAt = Date.now();
-                    renderCyberboard();
-                    broadcastCyberboardUpdate();
-                });
-            }
-
-            cardEl.addEventListener('dragstart', (e) => {
-                draggedCbCardId = card.id;
-                cardEl.classList.add('cb-card-dragging');
-                if (e.dataTransfer) {
-                    e.dataTransfer.effectAllowed = 'move';
-                    e.dataTransfer.setData('text/plain', card.id);
-                }
-            });
-            cardEl.addEventListener('dragend', () => {
-                draggedCbCardId = null;
-                cardEl.classList.remove('cb-card-dragging');
-                document.querySelectorAll('.cb-column').forEach(c => c.classList.remove('cb-column-dragover'));
-            });
-            cardEl.addEventListener('click', () => openCbCardEditor(card.id));
-
-            container.appendChild(cardEl);
-        });
-    });
-
-    // Render Spreadsheet Table View
-    if (cbTableBody) {
-        cbTableBody.innerHTML = '';
-        if (filtered.length === 0) {
-            const emptyTr = document.createElement('tr');
-            emptyTr.innerHTML = `<td colspan="7" class="cb-empty-table">${query ? 'No tasks match your filter.' : 'No tasks on the board yet — tap <b>+ NEW TASK</b> above to create one.'}</td>`;
-            cbTableBody.appendChild(emptyTr);
-        }
-        filtered.forEach(card => {
-            const tr = document.createElement('tr');
-            const updatedStr = card.updatedAt ? new Date(card.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '-';
-            const tagsStr = (card.tags || []).join(', ');
-            tr.innerHTML = `
-                <td style="font-weight:700; color:#fff; cursor:pointer;" class="cb-table-title-cell">${escapeHtmlSafe(card.title || 'Untitled')}</td>
-                <td>
-                    <select class="custom-input cb-inline-status" style="padding:2px 6px; font-size:0.72rem; background:#0a0c14; color:#fff; width:auto; margin:0;">
-                        <option value="todo" ${card.column === 'todo' ? 'selected' : ''}>📥 To Do</option>
-                        <option value="inprogress" ${card.column === 'inprogress' ? 'selected' : ''}>⚡ In Progress</option>
-                        <option value="review" ${card.column === 'review' ? 'selected' : ''}>🔍 Review</option>
-                        <option value="done" ${card.column === 'done' ? 'selected' : ''}>✅ Done</option>
-                    </select>
-                </td>
-                <td>
-                    <select class="custom-input cb-inline-prio" style="padding:2px 6px; font-size:0.72rem; background:#0a0c14; color:#fff; width:auto; margin:0;">
-                        <option value="HIGH" ${card.priority === 'HIGH' ? 'selected' : ''}>🔴 HIGH</option>
-                        <option value="MED" ${(!card.priority || card.priority === 'MED') ? 'selected' : ''}>🟡 MED</option>
-                        <option value="LOW" ${card.priority === 'LOW' ? 'selected' : ''}>🟢 LOW</option>
-                    </select>
-                </td>
-                <td style="color:var(--neon-purple);">${escapeHtmlSafe(card.assignee || '-')}</td>
-                <td style="color:var(--neon-blue);">${escapeHtmlSafe(tagsStr || '-')}</td>
-                <td style="color:var(--text-muted);">${updatedStr}</td>
-                <td style="text-align:right; white-space:nowrap;">
-                    <button class="custom-btn cb-row-edit" style="padding:2px 8px; font-size:0.68rem; width:auto; border-color:var(--neon-blue); color:var(--neon-blue);">EDIT</button>
-                    <button class="custom-btn cb-row-del" style="padding:2px 8px; font-size:0.68rem; width:auto; border-color:var(--neon-red); color:var(--neon-red); margin-left:4px;">✕</button>
-                </td>
-            `;
-
-            const titleCell = tr.querySelector('.cb-table-title-cell');
-            const editBtn = tr.querySelector('.cb-row-edit');
-            const delBtn = tr.querySelector('.cb-row-del');
-            const statusSelect = tr.querySelector('.cb-inline-status');
-            const prioSelect = tr.querySelector('.cb-inline-prio');
-
-            if (titleCell) titleCell.addEventListener('click', () => openCbCardEditor(card.id));
-            if (editBtn) editBtn.addEventListener('click', () => openCbCardEditor(card.id));
-            if (delBtn) {
-                delBtn.addEventListener('click', () => {
-                    cyberboardState.cards = cyberboardState.cards.filter(c => c.id !== card.id);
-                    renderCyberboard();
-                    broadcastCyberboardUpdate();
-                });
-            }
-            if (statusSelect) {
-                statusSelect.addEventListener('change', () => {
-                    card.column = statusSelect.value;
-                    card.updatedAt = Date.now();
-                    renderCyberboard();
-                    broadcastCyberboardUpdate();
-                });
-            }
-            if (prioSelect) {
-                prioSelect.addEventListener('change', () => {
-                    card.priority = prioSelect.value;
-                    card.updatedAt = Date.now();
-                    renderCyberboard();
-                    broadcastCyberboardUpdate();
-                });
-            }
-            cbTableBody.appendChild(tr);
-        });
-    }
-
-    if (cbStatsText) {
-        const doneCount = cyberboardState.cards.filter(c => c.column === 'done').length;
-        cbStatsText.textContent = `${cyberboardState.cards.length} Tasks Total • ${doneCount} Completed`;
-    }
-}
-
-function escapeHtmlSafe(str) {
-    return String(str || '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;');
-}
-
-function openCyberboardModal() {
-    if (!cyberboardModal) return;
-    if (!isHost && (!myPermissions || !myPermissions.cyberboard)) {
-        showToast("Host has not granted CyberBoard access.", "warning");
-        return;
-    }
-    if (cbHostControls) cbHostControls.style.display = isHost ? 'inline-block' : 'none';
-    if (btnCbClear) btnCbClear.style.display = isHost ? 'inline-block' : 'none';
-    if (isHost) renderCbGuestList();
-    else if (hostConnection && hostConnection.open) {
-        safeSend(hostConnection, { type: 'CYBERBOARD_REQUEST_SYNC' });
-    }
-    renderCyberboard();
-    cyberboardModal.classList.remove('hidden');
-}
-
-function openCbCardEditor(cardId = null, defaultCol = 'todo') {
-    if (!cbCardModal) return;
-    const existing = cardId ? cyberboardState.cards.find(c => c.id === cardId) : null;
-    if (cbCardIdInput) cbCardIdInput.value = existing ? existing.id : '';
-    if (cbCardTitleInput) cbCardTitleInput.value = existing ? (existing.title || '') : '';
-    if (cbCardDescInput) cbCardDescInput.value = existing ? (existing.desc || '') : '';
-    if (cbCardColumnSelect) cbCardColumnSelect.value = existing ? (existing.column || 'todo') : defaultCol;
-    if (cbCardPrioritySelect) cbCardPrioritySelect.value = existing ? (existing.priority || 'MED') : 'MED';
-    if (cbCardAssigneeInput) cbCardAssigneeInput.value = existing ? (existing.assignee || '') : '';
-    if (cbCardTagsInput) cbCardTagsInput.value = existing && Array.isArray(existing.tags) ? existing.tags.join(', ') : '';
-    if (btnCbCardDelete) btnCbCardDelete.classList.toggle('hidden', !existing);
-    cbCardModal.classList.remove('hidden');
-    setTimeout(() => { if (cbCardTitleInput) cbCardTitleInput.focus(); }, 60);
-}
-
-if (btnCbCardSave) {
-    btnCbCardSave.addEventListener('click', () => {
-        const title = (cbCardTitleInput ? cbCardTitleInput.value : '').trim();
-        if (!title) {
-            showToast('Please enter a task title.', 'warning');
-            return;
-        }
-        const id = cbCardIdInput && cbCardIdInput.value ? cbCardIdInput.value : ('cb_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6));
-        const desc = (cbCardDescInput ? cbCardDescInput.value : '').trim();
-        const column = cbCardColumnSelect ? cbCardColumnSelect.value : 'todo';
-        const priority = cbCardPrioritySelect ? cbCardPrioritySelect.value : 'MED';
-        const assignee = (cbCardAssigneeInput ? cbCardAssigneeInput.value : '').trim();
-        const tags = (cbCardTagsInput ? cbCardTagsInput.value : '').split(',').map(s => s.trim()).filter(Boolean);
-
-        const existingIdx = cyberboardState.cards.findIndex(c => c.id === id);
-        const cardObj = { id, title, desc, column, priority, assignee, tags, updatedAt: Date.now() };
-        if (existingIdx >= 0) {
-            cyberboardState.cards[existingIdx] = cardObj;
-        } else {
-            cyberboardState.cards.push(cardObj);
-        }
-        if (cbCardModal) cbCardModal.classList.add('hidden');
-        renderCyberboard();
-        broadcastCyberboardUpdate();
-    });
-}
-
-if (btnCbCardDelete) {
-    btnCbCardDelete.addEventListener('click', () => {
-        const id = cbCardIdInput ? cbCardIdInput.value : '';
-        if (id) {
-            cyberboardState.cards = cyberboardState.cards.filter(c => c.id !== id);
-            if (cbCardModal) cbCardModal.classList.add('hidden');
-            renderCyberboard();
-            broadcastCyberboardUpdate();
-        }
-    });
-}
-
-if (btnCbCardCancel) {
-    btnCbCardCancel.addEventListener('click', () => {
-        if (cbCardModal) cbCardModal.classList.add('hidden');
-    });
-}
-
-// Column drag & drop and quick '+' buttons
-document.querySelectorAll('.cb-column').forEach(colEl => {
-    const targetCol = colEl.getAttribute('data-col');
-    colEl.addEventListener('dragover', (e) => {
-        e.preventDefault();
-        colEl.classList.add('cb-column-dragover');
-    });
-    colEl.addEventListener('dragleave', () => {
-        colEl.classList.remove('cb-column-dragover');
-    });
-    colEl.addEventListener('drop', (e) => {
-        e.preventDefault();
-        colEl.classList.remove('cb-column-dragover');
-        const cardId = draggedCbCardId || (e.dataTransfer ? e.dataTransfer.getData('text/plain') : null);
-        if (!cardId || !targetCol) return;
-        const card = cyberboardState.cards.find(c => c.id === cardId);
-        if (card && card.column !== targetCol) {
-            card.column = targetCol;
-            card.updatedAt = Date.now();
-            renderCyberboard();
-            broadcastCyberboardUpdate();
-        }
-    });
-});
-
-document.querySelectorAll('.cb-col-add-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-        const col = btn.getAttribute('data-col') || 'todo';
-        openCbCardEditor(null, col);
-    });
-});
-
-if (btnCyberboardHost) btnCyberboardHost.addEventListener('click', openCyberboardModal);
-if (btnCyberboardHeader) btnCyberboardHeader.addEventListener('click', openCyberboardModal);
-if (btnCyberboardClient) btnCyberboardClient.addEventListener('click', openCyberboardModal);
-if (btnCloseCyberboard) {
-    btnCloseCyberboard.addEventListener('click', () => {
-        if (cyberboardModal) cyberboardModal.classList.add('hidden');
-        if (cbPermissionsPopover) cbPermissionsPopover.classList.add('hidden');
-        if (cbCardModal) cbCardModal.classList.add('hidden');
-    });
-}
-if (btnCbNewCard) {
-    btnCbNewCard.addEventListener('click', () => openCbCardEditor(null, 'todo'));
-}
-if (cbSearchInput) {
-    cbSearchInput.addEventListener('input', () => renderCyberboard());
-}
-if (btnCbViewKanban && btnCbViewTable) {
-    btnCbViewKanban.addEventListener('click', () => {
-        cyberboardViewMode = 'kanban';
-        btnCbViewKanban.classList.add('active');
-        btnCbViewTable.classList.remove('active');
-        if (cbKanbanView) cbKanbanView.classList.remove('hidden');
-        if (cbTableView) cbTableView.classList.add('hidden');
-    });
-    btnCbViewTable.addEventListener('click', () => {
-        cyberboardViewMode = 'table';
-        btnCbViewTable.classList.add('active');
-        btnCbViewKanban.classList.remove('active');
-        if (cbTableView) cbTableView.classList.remove('hidden');
-        if (cbKanbanView) cbKanbanView.classList.add('hidden');
-    });
-}
-
-// Export JSON & CSV and Import
-if (btnCbExportJson) {
-    btnCbExportJson.addEventListener('click', () => {
-        const blob = new Blob([JSON.stringify(cyberboardState.cards, null, 2)], { type: 'application/json' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `cyberboard_${Date.now()}.json`;
-        a.click();
-        URL.revokeObjectURL(url);
-        showToast('Exported CyberBoard as JSON!', 'success');
-    });
-}
-
-if (btnCbExportCsv) {
-    btnCbExportCsv.addEventListener('click', () => {
-        const headers = ['id', 'title', 'desc', 'column', 'priority', 'assignee', 'tags', 'updatedAt'];
-        const csvRows = [headers.join(',')];
-        cyberboardState.cards.forEach(c => {
-            const row = [
-                c.id,
-                `"${String(c.title || '').replace(/"/g, '""')}"`,
-                `"${String(c.desc || '').replace(/"/g, '""')}"`,
-                c.column || 'todo',
-                c.priority || 'MED',
-                `"${String(c.assignee || '').replace(/"/g, '""')}"`,
-                `"${(c.tags || []).join(';')}"`,
-                c.updatedAt || Date.now()
-            ];
-            csvRows.push(row.join(','));
-        });
-        const blob = new Blob([csvRows.join('\n')], { type: 'text/csv;charset=utf-8;' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `cyberboard_${Date.now()}.csv`;
-        a.click();
-        URL.revokeObjectURL(url);
-        showToast('Exported CyberBoard as CSV Spreadsheet!', 'success');
-    });
-}
-
-if (btnCbImport && cbImportInput) {
-    btnCbImport.addEventListener('click', () => cbImportInput.click());
-    cbImportInput.addEventListener('change', async (e) => {
-        const file = e.target.files && e.target.files[0];
-        if (!file) return;
-        try {
-            const text = await file.text();
-            if (file.name.toLowerCase().endsWith('.json')) {
-                const parsed = JSON.parse(text);
-                if (Array.isArray(parsed)) {
-                    cyberboardState.cards = parsed.map((c, i) => normalizeCyberboardCard(c, i)).filter(Boolean);
-                    renderCyberboard();
-                    broadcastCyberboardUpdate();
-                    showToast(`Imported ${cyberboardState.cards.length} tasks from JSON!`, 'success');
-                }
-            } else {
-                const parseCsvRow = (line) => {
-                    const out = [];
-                    let cur = '';
-                    let inQuotes = false;
-                    for (let i = 0; i < line.length; i++) {
-                        const ch = line[i];
-                        if (inQuotes) {
-                            if (ch === '"' && line[i + 1] === '"') {
-                                cur += '"';
-                                i++;
-                            } else if (ch === '"') {
-                                inQuotes = false;
-                            } else {
-                                cur += ch;
-                            }
-                        } else {
-                            if (ch === '"') {
-                                inQuotes = true;
-                            } else if (ch === ',') {
-                                out.push(cur);
-                                cur = '';
-                            } else {
-                                cur += ch;
-                            }
-                        }
-                    }
-                    out.push(cur);
-                    return out;
-                };
-                const validCols = ['todo', 'inprogress', 'review', 'done'];
-                const validPrios = ['HIGH', 'MED', 'LOW'];
-                const lines = text.split(/\r?\n/).filter(l => l.trim());
-                if (lines.length > 1) {
-                    const imported = [];
-                    for (let i = 1; i < lines.length; i++) {
-                        const cols = parseCsvRow(lines[i]);
-                        if (cols.length >= 2) {
-                            const rawCol = (cols[3] || 'todo').trim().toLowerCase();
-                            const rawPrio = (cols[4] || 'MED').trim().toUpperCase();
-                            imported.push({
-                                id: cols[0] || ('cb_' + Date.now() + '_' + i),
-                                title: cols[1] || 'Untitled',
-                                desc: cols[2] || '',
-                                column: validCols.includes(rawCol) ? rawCol : 'todo',
-                                priority: validPrios.includes(rawPrio) ? rawPrio : 'MED',
-                                assignee: cols[5] || '',
-                                tags: (cols[6] || '').split(';').map(s => s.trim()).filter(Boolean),
-                                updatedAt: Date.now()
-                            });
-                        }
-                    }
-                    cyberboardState.cards = imported;
-                    renderCyberboard();
-                    broadcastCyberboardUpdate();
-                    showToast(`Imported ${imported.length} tasks from CSV!`, 'success');
-                }
-            }
-        } catch (err) {
-            showToast('Import error: ' + err.message, 'error');
-        }
-        cbImportInput.value = '';
-    });
-}
-
-if (btnCbClear) {
-    btnCbClear.addEventListener('click', async () => {
-        if (cyberboardState.cards.length === 0) {
-            showToast('CyberBoard is already empty.', 'info');
-            return;
-        }
-        const ok = await cyberConfirm('Clear all tasks from CyberBoard for all connected peers?', 'CLEAR CYBERBOARD');
-        if (!ok) return;
-        cyberboardState.cards = [];
-        renderCyberboard();
-        broadcastCyberboardUpdate();
-        showToast('CyberBoard cleared.', 'info');
-    });
-}
-
-// Host Guest Access Popover for CyberBoard
-function renderCbGuestList() {
-    if (!isHost || !cbGuestList) return;
-    const authed = connections.filter(c => c.open && c.isAuthenticated);
-    const allowedCount = authed.filter(c => c.permissions && c.permissions.cyberboard).length;
-    if (cbPermCount) cbPermCount.textContent = `${allowedCount}/${authed.length}`;
-    cbGuestList.innerHTML = '';
-    if (authed.length === 0) {
-        cbGuestList.innerHTML = `<div style="color:var(--text-muted); text-align:center; padding:8px;">No guests connected</div>`;
-        return;
-    }
-    authed.forEach(conn => {
-        if (!conn.permissions) conn.permissions = { upload: false, chat: true, delete: false, edit: false, whiteboard: false, scratchpad: false, cyberboard: false };
-        const name = (conn.profile && conn.profile.name) || conn.guestAlias || ('Guest_' + conn.peer.substring(0, 4));
-        const row = document.createElement('div');
-        row.style.cssText = 'display:flex; justify-content:space-between; align-items:center; padding:4px 0;';
-        row.innerHTML = `
-            <span style="color:#fff; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:170px;">${escapeHtmlSafe(name)}</span>
-            <label class="switch" style="transform:scale(0.85);">
-                <input type="checkbox" ${conn.permissions.cyberboard ? 'checked' : ''}>
-                <span class="slider"></span>
-            </label>
-        `;
-        const cb = row.querySelector('input');
-        cb.addEventListener('change', () => {
-            const granted = cb.checked;
-            conn.permissions.cyberboard = granted;
-            safeSend(conn, { type: 'GUEST_PERMISSIONS', permissions: conn.permissions });
-            if (granted) {
-                safeSend(conn, { type: 'CYBERBOARD_INVITE', hostName: (typeof getMyAlias === 'function' ? getMyAlias() : 'Host') });
-                sendCyberboardFullSync(conn);
-            } else {
-                safeSend(conn, { type: 'CYBERBOARD_REVOKED' });
-            }
-            renderCbGuestList();
-        });
-        cbGuestList.appendChild(row);
-    });
-}
-
-if (btnCbPermissions && cbPermissionsPopover) {
-    btnCbPermissions.addEventListener('click', (e) => {
-        e.stopPropagation();
-        renderCbGuestList();
-        cbPermissionsPopover.classList.toggle('hidden');
-    });
-    cbPermissionsPopover.addEventListener('click', (e) => e.stopPropagation());
-    document.addEventListener('click', (e) => {
-        if (cbPermissionsPopover && !cbPermissionsPopover.classList.contains('hidden') && cbHostControls && !cbHostControls.contains(e.target)) {
-            cbPermissionsPopover.classList.add('hidden');
-        }
-    });
-}
-if (btnCbAllowAll) {
-    btnCbAllowAll.addEventListener('click', () => {
-        connections.forEach(conn => {
-            if (conn.open && conn.isAuthenticated) {
-                if (!conn.permissions) conn.permissions = {};
-                const wasAllowed = !!conn.permissions.cyberboard;
-                conn.permissions.cyberboard = true;
-                safeSend(conn, { type: 'GUEST_PERMISSIONS', permissions: conn.permissions });
-                if (!wasAllowed) {
-                    safeSend(conn, { type: 'CYBERBOARD_INVITE', hostName: (typeof getMyAlias === 'function' ? getMyAlias() : 'Host') });
-                    sendCyberboardFullSync(conn);
-                }
-            }
-        });
-        renderCbGuestList();
-        showToast('Granted CyberBoard access to all connected guests!', 'success');
-    });
-}
-if (btnCbRevokeAll) {
-    btnCbRevokeAll.addEventListener('click', () => {
-        connections.forEach(conn => {
-            if (conn.open && conn.isAuthenticated && conn.permissions && conn.permissions.cyberboard) {
-                conn.permissions.cyberboard = false;
-                safeSend(conn, { type: 'GUEST_PERMISSIONS', permissions: conn.permissions });
-                safeSend(conn, { type: 'CYBERBOARD_REVOKED' });
-            }
-        });
-        renderCbGuestList();
-        showToast('Revoked CyberBoard access from all guests.', 'warning');
-    });
-}
-
-// Logo click resets to fresh Host mode if in client or query session
+// Logo click resets to fresh Host mode if in client or query session.
+// Bind only to the logo itself so the connection badge and room timer beside
+// it never trigger a reload.
 document.querySelectorAll('.logo-container').forEach(el => {
-    el.style.cursor = 'pointer';
-    el.title = 'Local-Cast Mesh (Click to go Home)';
-    el.addEventListener('click', () => {
+    const logo = el.querySelector('.logo') || el;
+    logo.style.cursor = 'pointer';
+    logo.title = 'Local-Cast Mesh (Click to go Home)';
+    logo.addEventListener('click', () => {
         if (window.location.search) {
             window.location.href = window.location.origin + window.location.pathname;
         }
@@ -18828,6 +12154,7 @@ async function serializeVfsNodeForSnapshot(node, stats = { nativeSkipped: 0 }) {
         size: node.size || 0,
         mime: node.mime || 'application/octet-stream',
         thumbnail: sanitizeThumbnailUrl(node.thumbnail),
+        createdAt: Number(node.createdAt) || 0,
         isLocked: !!node.isLocked,
         password: node.password || null,
         isVault: !!node.isVault,
@@ -18847,6 +12174,7 @@ async function serializeVfsNodeForSnapshot(node, stats = { nativeSkipped: 0 }) {
     };
     if (node.type === 'file' && node.fileObj && typeof node.fileObj.arrayBuffer === 'function') {
         const buf = await node.fileObj.arrayBuffer();
+        out.sha256 = await computeSha256Hex(buf);
         out.fileDataB64 = uint8ToBase64(new Uint8Array(buf));
     } else if (Array.isArray(node.children)) {
         for (const ch of node.children) {
@@ -18877,6 +12205,7 @@ function restoreVfsNodeFromSnapshot(raw, parentNode = null, now = Date.now(), fo
         size: (raw && raw.size) || 0,
         mime: (raw && raw.mime) || 'application/octet-stream',
         thumbnail: sanitizeThumbnailUrl(raw && raw.thumbnail),
+        createdAt: Number(raw && raw.createdAt) || now,
         isLocked: !!(raw && raw.isLocked),
         password: (raw && raw.password) || null,
         isVault: !!(raw && raw.isVault),
@@ -18897,7 +12226,9 @@ function restoreVfsNodeFromSnapshot(raw, parentNode = null, now = Date.now(), fo
     };
     if (node.type === 'file') {
         const hasB64 = raw && raw.fileDataB64 !== undefined && raw.fileDataB64 !== null;
-        const bytes = hasB64 ? base64ToUint8(raw.fileDataB64) : new Uint8Array(0);
+        if (!hasB64) throw new Error('Missing file data for ' + node.name);
+        const bytes = base64ToUint8(raw.fileDataB64);
+        node.sha256 = raw.sha256 || null;
         node.fileObj = new File([bytes], node.name, { type: node.mime || 'application/octet-stream' });
         node.size = node.fileObj.size;
     } else if (Array.isArray(raw && raw.children)) {
@@ -19022,6 +12353,17 @@ async function importWorkspaceSnapshot(file) {
         }
 
         const restoredRoot = restoreVfsNodeFromSnapshot(snapshot.vfsRoot, null, Date.now(), true);
+        // Check file contents before replacing any part of the current workspace.
+        async function checkFiles(node) {
+            if (node.type === 'file') {
+                const digest = await computeSha256Hex(node.fileObj);
+                if (node.sha256 && node.sha256 !== digest) throw new Error('Checksum mismatch for ' + node.name);
+                node.sha256 = digest;
+            } else {
+                for (const child of node.children) await checkFiles(child);
+            }
+        }
+        await checkFiles(restoredRoot);
         restoredRoot.id = 'root';
         restoredRoot.name = restoredRoot.name || 'Home';
         vfs.root = restoredRoot;
@@ -19085,7 +12427,7 @@ async function importWorkspaceSnapshot(file) {
             if (typeof broadcastCyberboardUpdate === 'function') broadcastCyberboardUpdate();
         }
 
-        await saveVFSToDB(true);
+        const snapshotSaved = await saveVFSToDB(true);
         renderHostExplorer();
         broadcastTree();
 
@@ -19106,7 +12448,11 @@ async function importWorkspaceSnapshot(file) {
             }
         }
 
-        showToast('✅ .lcroom workspace snapshot restored!');
+        if (!snapshotSaved) {
+            showToast('Snapshot opened in memory only. Free browser storage before reloading.');
+            return;
+        }
+        showToast('.lcroom workspace snapshot restored!');
         logRoomActivity(`Restored .lcroom workspace (${(restoredRoot.children || []).length} root items)`, 'success');
     } catch (err) {
         console.error('Import .lcroom error:', err);
@@ -19138,130 +12484,6 @@ if (btnImportWorkspace && lcroomImportInput) {
 // labelled dialog role, so Tab can never leave an open modal.
 // =========================================================================
 
-function formatA11ySize(bytes) {
-    const n = Number(bytes) || 0;
-    if (n < 1024) return `${n} bytes`;
-    if (n < 1024 * 1024) return `${Math.round(n / 1024)} kilobytes`;
-    if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} megabytes`;
-    return `${(n / 1024 / 1024 / 1024).toFixed(1)} gigabytes`;
-}
-
-function getExplorerItems(grid) {
-    if (!grid) return [];
-    return Array.from(grid.querySelectorAll('.file-item'));
-}
-
-function setRovingTabStop(grid, item) {
-    if (!grid) return;
-    getExplorerItems(grid).forEach(el => {
-        const isStop = el === item;
-        el.tabIndex = isStop ? 0 : -1;
-        const actions = el.parentElement ? el.parentElement.querySelector('.item-actions') : null;
-        if (actions) actions.tabIndex = isStop ? 0 : -1;
-    });
-    if (item && item.dataset && item.dataset.id) grid.dataset.focusId = item.dataset.id;
-}
-
-function focusExplorerFallback(grid, breadcrumbs) {
-    const gridAction = grid ? grid.querySelector('.empty-drop-actions button') : null;
-    const crumbAction = breadcrumbs ? (breadcrumbs.querySelector('.crumb-up-btn') || breadcrumbs.querySelector('.crumb')) : null;
-    const target = gridAction || crumbAction;
-    if (target) target.focus({ preventScroll: true });
-}
-
-function restoreExplorerTabStop(grid, focusGrid, breadcrumbs = null) {
-    const items = getExplorerItems(grid);
-    if (!items.length) {
-        if (focusGrid) focusExplorerFallback(grid, breadcrumbs);
-        return;
-    }
-    const remembered = grid.dataset ? grid.dataset.focusId : null;
-    const target = (remembered && items.find(el => el.dataset.id === remembered)) || items[0];
-    setRovingTabStop(grid, target);
-    if (focusGrid) target.focus({ preventScroll: false });
-}
-
-function moveExplorerFocus(grid, current, key) {
-    const items = getExplorerItems(grid);
-    const idx = items.indexOf(current);
-    if (idx === -1) return;
-    let columns = 1;
-    if (!grid.classList.contains('list-view') && window.getComputedStyle) {
-        const template = window.getComputedStyle(grid).gridTemplateColumns || '';
-        const count = template.split(' ').filter(Boolean).length;
-        if (count > 0) columns = count;
-    }
-    let next = idx;
-    if (key === 'ArrowRight') next = Math.min(items.length - 1, idx + 1);
-    else if (key === 'ArrowLeft') next = Math.max(0, idx - 1);
-    else if (key === 'ArrowDown') next = Math.min(items.length - 1, idx + columns);
-    else if (key === 'ArrowUp') next = Math.max(0, idx - columns);
-    else if (key === 'Home') next = 0;
-    else if (key === 'End') next = items.length - 1;
-    if (next !== idx) {
-        setRovingTabStop(grid, items[next]);
-        items[next].focus();
-    }
-}
-
-function enhanceExplorerItem(item, child, { grid, isHostSide, activate, wrap }) {
-    const isFolder = child.type === 'folder';
-    const labelParts = [isFolder ? 'Folder' : 'File', child.name];
-    if (!isFolder && typeof child.size === 'number' && child.size > 0) {
-        labelParts.push(formatA11ySize(child.size));
-    }
-    if (isFolder) {
-        const secured = !!(child.isLocked || child.password || child.isVault || child.isNuclear || (!isHostSide && child.isSecured));
-        if (secured) {
-            const unlocked = isHostSide
-                ? (!!unlockedVaults[child.id] || nuclearUnlocked.has(child.id))
-                : !!child.isUnlocked;
-            labelParts.push(unlocked ? 'unlocked' : 'locked');
-        }
-    }
-    if (child.isHidden) labelParts.push('dead drop');
-    if (child.isBurn || child.burnMaxDownloads || child.burnExpiresAt) labelParts.push('self-destruct armed');
-    item.setAttribute('role', 'button');
-    item.setAttribute('aria-pressed', item.classList.contains('selected') ? 'true' : 'false');
-    item.setAttribute('aria-label', labelParts.join(', '));
-    item.tabIndex = -1;
-
-    const actions = document.createElement('button');
-    actions.type = 'button';
-    actions.className = 'item-actions';
-    actions.tabIndex = -1;
-    actions.setAttribute('aria-haspopup', 'menu');
-    actions.setAttribute('aria-expanded', 'false');
-    actions.setAttribute('aria-label', `Actions for ${child.name}`);
-    actions.title = 'Actions';
-    actions.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"></circle><circle cx="12" cy="12" r="1.8"></circle><circle cx="19" cy="12" r="1.8"></circle></svg>';
-    actions.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        openItemMenu(child, isHostSide, { anchorEl: actions });
-    });
-    wrap.appendChild(actions);
-
-    item.addEventListener('focus', () => setRovingTabStop(grid, item));
-    item.addEventListener('keydown', (e) => {
-        if (e.target !== item) return; // the action button handles its own keys
-        if (e.key === 'Enter') {
-            e.preventDefault();
-            activate();
-        } else if (e.key === ' ' || e.key === 'Spacebar') {
-            e.preventDefault();
-            const checkbox = item.querySelector('.item-select-checkbox');
-            if (checkbox) checkbox.click();
-            else item.click();
-        } else if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
-            e.preventDefault();
-            openItemMenu(child, isHostSide, { anchorEl: actions, returnFocusEl: item });
-        } else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
-            e.preventDefault();
-            moveExplorerFocus(grid, item, e.key);
-        }
-    });
-}
 
 // --- Context / action menu ------------------------------------------------
 let contextMenuReturnFocus = null;
@@ -19571,29 +12793,6 @@ function initModalA11y() {
     }, true);
 }
 
-function syncExplorerSelectionState(grid) {
-    if (!grid) return;
-    grid.querySelectorAll('.file-item').forEach(el => {
-        el.setAttribute('aria-pressed', el.classList.contains('selected') ? 'true' : 'false');
-    });
-}
-
-function initExplorerA11y() {
-    [[hostExplorerGrid, 'Files you are sharing'], [clientExplorerGrid, 'Files shared with you']].forEach(([grid, label]) => {
-        if (!grid) return;
-        grid.setAttribute('role', 'group');
-        grid.setAttribute('aria-label', label);
-        // Selection is driven by a `selected` class from many code paths; mirror it
-        // into aria-pressed so assistive tech can read the current state.
-        new MutationObserver(() => syncExplorerSelectionState(grid)).observe(grid, {
-            subtree: true,
-            attributes: true,
-            attributeFilter: ['class']
-        });
-    });
-}
-
-initExplorerA11y();
 initContextMenuA11y();
 initModalA11y();
 
